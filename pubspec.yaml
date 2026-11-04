@@ -39,6 +39,10 @@ dependencies:
   flutter_map: ^6.1.0
   latlong2: ^0.9.1
   http: ^1.2.0
+  # para poder conectarnos con la cuenta de google:
+  firebase_core: ^3.0.0
+  firebase_auth: ^5.0.0
+  google_sign_in: ^6.2.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

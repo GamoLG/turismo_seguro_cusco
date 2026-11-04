@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'aforo_screen.dart';
 import 'registro_screen.dart';
+import 'package:turismo_inteligente_cusco_app/data/services/auth_service.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -14,6 +15,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   bool _obscureText = true;
+  bool _cargandoGoogle = false;
 
   @override
   void dispose() {
@@ -36,6 +38,48 @@ class _LoginScreenState extends State<LoginScreen> {
       context,
       MaterialPageRoute(builder: (context) => const AforoScreen()),
     );
+  }
+
+  Future<void> _iniciarConGoogle() async {
+    setState(() => _cargandoGoogle = true);
+    try {
+      final usuario = await AuthService.instancia.iniciarSesionConGoogle();
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Bienvenido, ${usuario.nombreCompleto}'),
+          backgroundColor: Colors.green.shade700,
+        ),
+      );
+
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (context) => const AforoScreen()),
+      );
+    } on AuthException catch (e) {
+      if (e.codigo != 'CANCELADO' && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(e.mensaje),
+            backgroundColor: Colors.red.shade700,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error al conectar con Google: $e'),
+            backgroundColor: Colors.red.shade700,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _cargandoGoogle = false);
+      }
+    }
   }
 
   @override
@@ -122,6 +166,44 @@ class _LoginScreenState extends State<LoginScreen> {
                     onPressed: _iniciarSesion,
                     child: const Text('Iniciar Sesión', style: TextStyle(fontSize: 16)),
                   ),
+                  const SizedBox(height: 12),
+
+                  // Botón de Google Sign-In
+                  OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      side: const BorderSide(color: Color(0xFFDADCE0)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                    onPressed: _cargandoGoogle ? null : _iniciarConGoogle,
+                    child: _cargandoGoogle
+                        ? const SizedBox(
+                      height: 20,
+                      width: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                        : Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Image.network(
+                          'https://developers.google.com/identity/images/g-logo.png',
+                          height: 22,
+                        ),
+                        const SizedBox(width: 12),
+                        const Text(
+                          'Continuar con Google',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.black87,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
                   const SizedBox(height: 12),
                   OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(

@@ -471,6 +471,6 @@ void main() {
 
       // Verifica que AforoScreen ya no esté y se haya montado la nueva ruta
       expect(find.byType(AforoScreen), findsNothing);
-    });
+    }); 
   });
 }

@@ -1,4 +1,6 @@
 import '../../domain/models/usuario_model.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 
 /// Excepción personalizada para errores del flujo de autenticación.
 class AuthException implements Exception {
@@ -13,53 +15,121 @@ class AuthException implements Exception {
 
 /// Servicio de Autenticación de Turismo Seguro Cusco.
 ///
-/// Gestiona las operaciones de inicio de sesión y registro de usuarios.
-/// Verifica la disponibilidad de backend (Firebase o API REST) para evitar
-/// simulaciones ficticias o almacenamiento inseguro de credenciales.
+/// Gestiona operaciones con Firebase Authentication y Google Sign-In.
 class AuthService {
   AuthService._();
   static final AuthService instancia = AuthService._();
 
-  /// Indica si existe una conexión activa a un backend o servicio de autenticación en la nube.
-  /// Actualmente el repositorio no tiene integrado Firebase Auth ni API REST.
-  bool get tieneBackendConectado => false;
+  final FirebaseAuth _auth = FirebaseAuth.instance;
+  final GoogleSignIn _googleSignIn = GoogleSignIn();
 
-  /// Registra un nuevo usuario con nombre, correo y contraseña.
-  ///
-  /// Lanza [AuthException] informando que no existe backend configurado,
-  /// evitando simular registros exitosos ni guardar contraseñas en texto plano.
+  /// Ahora Firebase está conectado y configurado en el proyecto.
+  bool get tieneBackendConectado => true;
+
+  /// Retorna el usuario actualmente autenticado en Firebase, si existe.
+  User? get usuarioFirebaseActual => _auth.currentUser;
+
+  /// Stream para escuchar cambios en la sesión de autenticación.
+  Stream<User?> get cambiosEstadoAuth => _auth.authStateChanges();
+
+  /// Inicia sesión mediante selector nativo de Google y credenciales federadas de Firebase.
+  Future<UsuarioModel> iniciarSesionConGoogle() async {
+    try {
+      // 1. Abrir diálogo de selección de cuentas de Google
+      final GoogleSignInAccount? googleUser = await _googleSignIn.signIn();
+      if (googleUser == null) {
+        throw AuthException('Operación cancelada por el usuario.', codigo: 'CANCELADO');
+      }
+
+      // 2. Obtener tokens de autenticación OAuth
+      final GoogleSignInAuthentication googleAuth = await googleUser.authentication;
+
+      // 3. Crear la credencial federada para Firebase
+      final AuthCredential credential = GoogleAuthProvider.credential(
+        accessToken: googleAuth.accessToken,
+        idToken: googleAuth.idToken,
+      );
+
+      // 4. Autenticar en Firebase con la credencial
+      final UserCredential userCredential = await _auth.signInWithCredential(credential);
+      final User? firebaseUser = userCredential.user;
+
+      if (firebaseUser == null) {
+        throw AuthException('No se pudo obtener la información de la cuenta.', codigo: 'ERROR_USUARIO');
+      }
+
+      // 5. Mapear al modelo de dominio de la aplicación
+      return UsuarioModel(
+        id: firebaseUser.uid,
+        nombreCompleto: firebaseUser.displayName ?? 'Turista',
+        email: firebaseUser.email ?? googleUser.email,
+        fechaRegistro: firebaseUser.metadata.creationTime ?? DateTime.now(),
+      );
+    } on FirebaseAuthException catch (e) {
+      throw AuthException(
+        e.message ?? 'Error de autenticación con los servicios de Firebase.',
+        codigo: e.code,
+      );
+    } catch (e) {
+      if (e is AuthException) rethrow;
+      throw AuthException('Error inesperado al conectar con Google: $e');
+    }
+  }
+
+  /// Cierra la sesión activa tanto en Firebase como en Google.
+  Future<void> cerrarSesion() async {
+    await _googleSignIn.signOut();
+    await _auth.signOut();
+  }
+
+  /// Registra un nuevo usuario con nombre, correo y contraseña en Firebase Auth.
   Future<UsuarioModel> registrarUsuario({
     required String nombreCompleto,
     required String email,
     required String password,
   }) async {
-    // Simula latencia para mostrar indicador de carga
-    await Future.delayed(const Duration(milliseconds: 800));
-
-    if (!tieneBackendConectado) {
-      throw AuthException(
-        'Servicio de backend no conectado: El proyecto no cuenta actualmente con '
-        'Firebase Authentication ni una API REST configurada. '
-        'Para activar el registro real en la nube se requiere enlazar las credenciales '
-        'del proveedor de autenticación.',
-        codigo: 'BACKEND_NO_CONECTADO',
+    try {
+      final UserCredential cred = await _auth.createUserWithEmailAndPassword(
+        email: email.trim(),
+        password: password,
       );
-    }
 
-    // Flujo preparado para Firebase / API REST
-    return UsuarioModel(
-      id: 'usr_${DateTime.now().millisecondsSinceEpoch}',
-      nombreCompleto: nombreCompleto,
-      email: email,
-      fechaRegistro: DateTime.now(),
-    );
+      final User? user = cred.user;
+      if (user != null) {
+        await user.updateDisplayName(nombreCompleto);
+      }
+
+      return UsuarioModel(
+        id: user?.uid ?? 'usr_${DateTime.now().millisecondsSinceEpoch}',
+        nombreCompleto: nombreCompleto,
+        email: email,
+        fechaRegistro: DateTime.now(),
+      );
+    } on FirebaseAuthException catch (e) {
+      throw AuthException(e.message ?? 'Error al registrar usuario.', codigo: e.code);
+    }
   }
 
-  /// Valida el inicio de sesión.
-  Future<void> iniciarSesion({
+  /// Valida el inicio de sesión tradicional con correo y contraseña.
+  Future<UsuarioModel> iniciarSesion({
     required String email,
     required String password,
   }) async {
-    await Future.delayed(const Duration(milliseconds: 500));
+    try {
+      final UserCredential cred = await _auth.signInWithEmailAndPassword(
+        email: email.trim(),
+        password: password,
+      );
+
+      final User? user = cred.user;
+      return UsuarioModel(
+        id: user?.uid ?? '',
+        nombreCompleto: user?.displayName ?? 'Turista',
+        email: email,
+        fechaRegistro: user?.metadata.creationTime ?? DateTime.now(),
+      );
+    } on FirebaseAuthException catch (e) {
+      throw AuthException(e.message ?? 'Error al iniciar sesión.', codigo: e.code);
+    }
   }
 }
