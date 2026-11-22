@@ -29,13 +29,13 @@ void main() {
       currentLH = int.parse(line.substring(3));
       totalLH += currentLH;
       final pct = currentLF > 0 ? (currentLH / currentLF) * 100 : 0.0;
-      print('${currentFile.padRight(50)} | ${(currentLH.toString() + '/' + currentLF.toString()).padRight(16)} | ${pct.toStringAsFixed(1)}%');
+      print('${currentFile.padRight(50)} | ${('$currentLH/$currentLF').padRight(16)} | ${pct.toStringAsFixed(1)}%');
     }
   }
 
   print('--------------------------------------------------------------------------------');
   final totalPct = totalLF > 0 ? (totalLH / totalLF) * 100 : 0.0;
-  print('${'TOTAL GENERAL'.padRight(50)} | ${(totalLH.toString() + '/' + totalLF.toString()).padRight(16)} | ${totalPct.toStringAsFixed(2)}%');
+  print('${'TOTAL GENERAL'.padRight(50)} | ${('$totalLH/$totalLF').padRight(16)} | ${totalPct.toStringAsFixed(2)}%');
   print('================================================================================\n');
 
   if (totalPct >= 90.0) {

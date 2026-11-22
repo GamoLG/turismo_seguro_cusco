@@ -368,7 +368,7 @@ class _AforoScreenState extends State<AforoScreen> {
       try {
         final url = Uri.parse(
           'https://nominatim.openstreetmap.org/search?'
-              'q=${Uri.encodeComponent(query + ", Cusco")}&format=json&addressdetails=1&limit=4'
+              'q=${Uri.encodeComponent("$query, Cusco")}&format=json&addressdetails=1&limit=4'
               '&viewbox=-72.01,-13.48,-71.93,-13.56&bounded=1',
         );
 
@@ -1024,7 +1024,7 @@ class _AforoScreenState extends State<AforoScreen> {
                                         padding: const EdgeInsets.symmetric(vertical: 4),
                                         shrinkWrap: true,
                                         itemCount: options.length,
-                                        separatorBuilder: (_, __) => const Divider(height: 1),
+                                        separatorBuilder: (_, _) => const Divider(height: 1),
                                         itemBuilder: (context, index) {
                                           final opcion = options.elementAt(index);
                                           final esLocal = !opcion.esExterno;
