@@ -113,6 +113,7 @@ class AuthService {
   }
 
   /// Registra un nuevo usuario con nombre, correo y contraseña en Firebase Auth.
+  /// Al terminar, el usuario queda con la sesión iniciada.
   Future<UsuarioModel> registrarUsuario({
     required String nombreCompleto,
     required String email,
@@ -125,22 +126,23 @@ class AuthService {
       );
 
       final User? user = cred.user;
-      if (user != null) {
-        await user.updateDisplayName(nombreCompleto);
+      if (user == null) {
+        throw AuthException('No se pudo obtener la información de la cuenta.', codigo: 'ERROR_USUARIO');
       }
+      await user.updateDisplayName(nombreCompleto);
 
       return UsuarioModel(
-        id: user?.uid ?? 'usr_${DateTime.now().millisecondsSinceEpoch}',
+        id: user.uid,
         nombreCompleto: nombreCompleto,
-        email: email,
-        fechaRegistro: DateTime.now(),
+        email: email.trim(),
+        fechaRegistro: user.metadata.creationTime ?? DateTime.now(),
       );
     } on FirebaseAuthException catch (e) {
-      throw AuthException(e.message ?? 'Error al registrar usuario.', codigo: e.code);
+      throw _traducirError(e, 'No se pudo crear la cuenta.');
     }
   }
 
-  /// Valida el inicio de sesión tradicional con correo y contraseña.
+  /// Valida el inicio de sesión tradicional con correo y contraseña en Firebase.
   Future<UsuarioModel> iniciarSesion({
     required String email,
     required String password,
@@ -152,14 +154,64 @@ class AuthService {
       );
 
       final User? user = cred.user;
+      if (user == null) {
+        throw AuthException('No se pudo obtener la información de la cuenta.', codigo: 'ERROR_USUARIO');
+      }
       return UsuarioModel(
-        id: user?.uid ?? '',
-        nombreCompleto: user?.displayName ?? 'Turista',
-        email: email,
-        fechaRegistro: user?.metadata.creationTime ?? DateTime.now(),
+        id: user.uid,
+        nombreCompleto: user.displayName ?? 'Turista',
+        email: user.email ?? email.trim(),
+        fechaRegistro: user.metadata.creationTime ?? DateTime.now(),
       );
     } on FirebaseAuthException catch (e) {
-      throw AuthException(e.message ?? 'Error al iniciar sesión.', codigo: e.code);
+      throw _traducirError(e, 'No se pudo iniciar sesión.');
     }
+  }
+
+  /// Actualiza el nombre visible del usuario en Firebase Auth.
+  Future<void> actualizarNombre(String nombreCompleto) async {
+    final user = _auth.currentUser;
+    if (user == null) {
+      throw AuthException('No hay una sesión activa.', codigo: 'SIN_SESION');
+    }
+    await user.updateDisplayName(nombreCompleto.trim());
+  }
+
+  /// Elimina definitivamente la cuenta de Firebase Auth y cierra la sesión de Google.
+  ///
+  /// Firebase exige un inicio de sesión reciente para esta operación; si no lo
+  /// hay, se lanza [AuthException] con código 'requires-recent-login'.
+  Future<void> eliminarCuenta() async {
+    final user = _auth.currentUser;
+    if (user == null) {
+      throw AuthException('No hay una sesión activa.', codigo: 'SIN_SESION');
+    }
+    try {
+      await user.delete();
+    } on FirebaseAuthException catch (e) {
+      throw _traducirError(e, 'No se pudo eliminar la cuenta.');
+    }
+    // Firebase cierra la sesión al borrar al usuario; se hace explícito y se
+    // cierra también Google para que el próximo ingreso permita elegir cuenta.
+    await _googleSignIn.signOut();
+    await _auth.signOut();
+  }
+
+  /// Convierte los códigos de error de Firebase en mensajes claros en español.
+  AuthException _traducirError(FirebaseAuthException e, String mensajePorDefecto) {
+    final mensaje = switch (e.code) {
+      'invalid-credential' || 'wrong-password' || 'user-not-found' =>
+        'Correo o contraseña incorrectos.',
+      'invalid-email' => 'El correo electrónico no es válido.',
+      'user-disabled' => 'Esta cuenta ha sido deshabilitada.',
+      'email-already-in-use' => 'Ya existe una cuenta con este correo.',
+      'weak-password' => 'La contraseña es demasiado débil (mínimo 6 caracteres).',
+      'too-many-requests' => 'Demasiados intentos. Espera unos minutos e inténtalo de nuevo.',
+      'network-request-failed' => 'Sin conexión a internet. Verifica tu red e inténtalo de nuevo.',
+      'operation-not-allowed' => 'Este método de inicio de sesión no está habilitado.',
+      'requires-recent-login' => 'Por seguridad, vuelve a iniciar sesión e inténtalo de nuevo.',
+      _ => e.message ?? mensajePorDefecto,
+    };
+    return AuthException(mensaje, codigo: e.code);
   }
 }

@@ -20,8 +20,11 @@ class _LoginScreenState extends State<LoginScreen> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   bool _obscureText = true;
+  bool _cargandoCorreo = false;
   bool _cargandoGoogle = false;
   late final PerfilService _perfilService = widget.perfilService ?? PerfilService();
+
+  bool get _ocupado => _cargandoCorreo || _cargandoGoogle;
 
   @override
   void dispose() {
@@ -30,12 +33,33 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
-  void _iniciarSesion() {
-    if (_formKey.currentState!.validate()) {
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (context) => const AforoScreen()),
+  /// Inicio de sesión con correo y contraseña validado por Firebase Auth.
+  Future<void> _iniciarSesion() async {
+    if (!_formKey.currentState!.validate()) return;
+
+    setState(() => _cargandoCorreo = true);
+    try {
+      final usuario = await AuthService.instancia.iniciarSesion(
+        email: _emailController.text,
+        password: _passwordController.text,
       );
+      await _entrarALaApp(usuario);
+    } on AuthException catch (e) {
+      _mostrarError(e.mensaje);
+    } finally {
+      if (mounted) setState(() => _cargandoCorreo = false);
+    }
+  }
+
+  Future<void> _iniciarConGoogle() async {
+    setState(() => _cargandoGoogle = true);
+    try {
+      final usuario = await AuthService.instancia.iniciarSesionConGoogle();
+      await _entrarALaApp(usuario);
+    } on AuthException catch (e) {
+      if (e.codigo != 'CANCELADO') _mostrarError(e.mensaje);
+    } finally {
+      if (mounted) setState(() => _cargandoGoogle = false);
     }
   }
 
@@ -46,66 +70,37 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
-  /// Obtiene el perfil del usuario en Supabase o lo crea en su primer ingreso.
-  /// Un fallo aquí no impide entrar a la app; solo se avisa al usuario.
-  Future<bool> _sincronizarPerfil(UsuarioModel usuario) async {
-    try {
-      final token = await AuthService.instancia.obtenerTokenId();
-      if (token == null) return false;
-      await _perfilService.sincronizarPerfil(usuario, tokenFirebase: token);
-      return true;
-    } on PerfilException catch (e) {
-      debugPrint('Sincronización de perfil fallida (${e.codigoHttp}): ${e.mensaje}');
-      return false;
-    } catch (e) {
-      debugPrint('No se pudo obtener el token de Firebase: $e');
-      return false;
-    }
+  /// Paso común tras autenticarse: sincroniza el perfil en Supabase (GET o
+  /// POST en el primer ingreso), da la bienvenida y abre el mapa. Un fallo de
+  /// Supabase no impide entrar; solo se avisa al usuario.
+  Future<void> _entrarALaApp(UsuarioModel usuario) async {
+    final perfil = await _perfilService.sincronizarSinFallar(
+      usuario,
+      obtenerToken: AuthService.instancia.obtenerTokenId,
+    );
+    if (!mounted) return;
+
+    final nombre = perfil?.nombreCompleto ?? usuario.nombreCompleto;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(perfil != null
+            ? 'Bienvenido, $nombre'
+            : 'Bienvenido, $nombre. No se pudo sincronizar tu perfil.'),
+        backgroundColor: perfil != null ? Colors.green.shade700 : Colors.orange.shade800,
+      ),
+    );
+
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(builder: (context) => const AforoScreen()),
+    );
   }
 
-  Future<void> _iniciarConGoogle() async {
-    setState(() => _cargandoGoogle = true);
-    try {
-      final usuario = await AuthService.instancia.iniciarSesionConGoogle();
-      final perfilGuardado = await _sincronizarPerfil(usuario);
-      if (!mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(perfilGuardado
-              ? 'Bienvenido, ${usuario.nombreCompleto}'
-              : 'Bienvenido, ${usuario.nombreCompleto}. No se pudo sincronizar tu perfil.'),
-          backgroundColor: perfilGuardado ? Colors.green.shade700 : Colors.orange.shade800,
-        ),
-      );
-
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (context) => const AforoScreen()),
-      );
-    } on AuthException catch (e) {
-      if (e.codigo != 'CANCELADO' && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(e.mensaje),
-            backgroundColor: Colors.red.shade700,
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error al conectar con Google: $e'),
-            backgroundColor: Colors.red.shade700,
-          ),
-        );
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _cargandoGoogle = false);
-      }
-    }
+  void _mostrarError(String mensaje) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(mensaje), backgroundColor: Colors.red.shade700),
+    );
   }
 
   @override
@@ -189,8 +184,14 @@ class _LoginScreenState extends State<LoginScreen> {
                       backgroundColor: Colors.indigo,
                       foregroundColor: Colors.white,
                     ),
-                    onPressed: _iniciarSesion,
-                    child: const Text('Iniciar Sesión', style: TextStyle(fontSize: 16)),
+                    onPressed: _ocupado ? null : _iniciarSesion,
+                    child: _cargandoCorreo
+                        ? const SizedBox(
+                            height: 20,
+                            width: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          )
+                        : const Text('Iniciar Sesión', style: TextStyle(fontSize: 16)),
                   ),
                   const SizedBox(height: 12),
 
@@ -203,7 +204,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         borderRadius: BorderRadius.circular(8),
                       ),
                     ),
-                    onPressed: _cargandoGoogle ? null : _iniciarConGoogle,
+                    onPressed: _ocupado ? null : _iniciarConGoogle,
                     child: _cargandoGoogle
                         ? const SizedBox(
                       height: 20,

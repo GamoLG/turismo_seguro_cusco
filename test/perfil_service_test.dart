@@ -280,6 +280,37 @@ void main() {
       expect(metodos, ['GET', 'POST']);
     });
 
+    test('sincronizarSinFallar devuelve el perfil cuando todo funciona', () async {
+      final servicio = PerfilService(cliente: MockClient((_) async => _json([_fila()], 200)));
+
+      final perfil = await servicio.sincronizarSinFallar(_usuario, obtenerToken: () async => _token);
+
+      expect(perfil?.id, _uid);
+    });
+
+    test('sincronizarSinFallar devuelve null sin token y no hace peticiones', () async {
+      var peticiones = 0;
+      final servicio = PerfilService(cliente: MockClient((_) async {
+        peticiones++;
+        return _json([], 200);
+      }));
+
+      final perfil = await servicio.sincronizarSinFallar(_usuario, obtenerToken: () async => null);
+
+      expect(perfil, isNull);
+      expect(peticiones, 0);
+    });
+
+    test('sincronizarSinFallar devuelve null ante errores del servidor o del token', () async {
+      final servicio = PerfilService(cliente: MockClient((_) async => _json({}, 500)));
+
+      expect(await servicio.sincronizarSinFallar(_usuario, obtenerToken: () async => _token), isNull);
+      expect(
+        await servicio.sincronizarSinFallar(_usuario, obtenerToken: () async => throw StateError('token')),
+        isNull,
+      );
+    });
+
     test('propaga errores distintos de 404', () async {
       final servicio = PerfilService(cliente: MockClient((_) async => _json({}, 500)));
 

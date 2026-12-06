@@ -1,6 +1,8 @@
 import 'dart:convert';
 
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
+import 'package:mock_exceptions/mock_exceptions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -63,6 +65,43 @@ void main() {
       googleSignIn: googleSignIn ?? GoogleSignInDePrueba(),
     );
   }
+
+  group('LoginScreen - correo y contraseña con Firebase', () {
+    Future<void> iniciarConCorreo(WidgetTester tester, {PerfilService? perfilService}) async {
+      await tester.pumpWidget(MaterialApp(home: LoginScreen(perfilService: perfilService)));
+      final campos = find.byType(TextFormField);
+      await tester.enterText(campos.first, 'turista@gmail.com');
+      await tester.enterText(campos.last, 'claveSegura123');
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Iniciar Sesión'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('credenciales válidas: sincroniza el perfil y entra al mapa', (tester) async {
+      usarAuth();
+      final metodos = <String>[];
+
+      await iniciarConCorreo(tester, perfilService: _perfilServiceExitoso(metodos));
+
+      expect(metodos, ['GET', 'POST']);
+      expect(find.text('Bienvenido, Turista Google'), findsOneWidget);
+      expect(find.byType(AforoScreen), findsOneWidget);
+    });
+
+    testWidgets('credenciales incorrectas: muestra el error y no entra', (tester) async {
+      final auth = MockFirebaseAuth();
+      whenCalling(Invocation.method(#signInWithEmailAndPassword, null))
+          .on(auth)
+          .thenThrow(FirebaseAuthException(code: 'invalid-credential'));
+      usarAuth(auth: auth);
+      final metodos = <String>[];
+
+      await iniciarConCorreo(tester, perfilService: _perfilServiceExitoso(metodos));
+
+      expect(find.text('Correo o contraseña incorrectos.'), findsOneWidget);
+      expect(find.byType(LoginScreen), findsOneWidget);
+      expect(metodos, isEmpty);
+    });
+  });
 
   group('LoginScreen - Continuar con Google', () {
     testWidgets('el botón muestra una "G" de respaldo si el logo no carga', (tester) async {

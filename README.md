@@ -5,6 +5,8 @@
 [![Dart](https://img.shields.io/badge/Dart-3.x-0175C2?logo=dart)](https://dart.dev)
 [![OpenStreetMap](https://img.shields.io/badge/OSM-Nominatim-7EBC6F?logo=openstreetmap)](https://www.openstreetmap.org/)
 [![Routing](https://img.shields.io/badge/Engine-OSRM_Foot-orange)](http://project-osrm.org/)
+[![Firebase](https://img.shields.io/badge/Auth-Firebase-FFCA28?logo=firebase)](https://firebase.google.com/)
+[![Supabase](https://img.shields.io/badge/DB-Supabase_REST-3ECF8E?logo=supabase)](https://supabase.com/)
 [![Coverage](https://img.shields.io/badge/Coverage-%3E90%25-brightgreen)](test/)
 [![Platform](https://img.shields.io/badge/Platform-Android-green?logo=android)](android/)
 [![License](https://img.shields.io/badge/License-Academic-blue)]()
@@ -45,15 +47,29 @@ Proyecto desarrollado para la asignatura de **Desarrollo de Software II**, Escue
   - Trazado de polilíneas sobre el mapa conectando origen y destino alterno.
   - Integración con servicio de enrutamiento peatonal OSRM y fallback local.
   - Despliegue de checkpoints culturales, desnivel topográfico y garantía de seguridad (POLTUR).
+  - Botón **"Cómo llegar desde mi ubicación"** en cualquier lugar (atractivo o resultado de búsqueda): toma la posición GPS actual como origen, traza la ruta a pie con OSRM y muestra tiempo y distancia; si el destino está saturado, sugiere las rutas alternas.
+  - Mensajes claros si no hay permiso de ubicación, si no hay conexión o si el usuario está fuera de Cusco (> 30 km).
 
 ### HU-03: Control de Sesión y Salida Segura
 - **Como:** Usuario registrado o visitante invitado.
-- **Quiero:** Poder cerrar mi sesión desde la barra superior de navegación.
-- **Para:** Proteger mi acceso y permitir el cambio seguro de perfil.
+- **Quiero:** Iniciar sesión de forma segura (correo/contraseña o Google) y poder cerrarla desde la barra superior.
+- **Para:** Proteger mi acceso y permitir el cambio seguro de cuenta.
 - **Criterios de Aceptación:**
-  - Botón de logout visible en el AppBar de la pantalla principal.
-  - Limpieza completa de la pila de navegación hacia la pantalla de autenticación (`LoginScreen`).
-  - Cobertura de pruebas unitarias sobre el evento de navegación.
+  - Autenticación real con **Firebase Auth** (correo/contraseña y **Google Sign-In**); credenciales inválidas muestran un mensaje claro.
+  - La sesión se recuerda: al reabrir la app con sesión activa se abre directamente el mapa.
+  - Botón de logout visible en el AppBar que cierra la sesión de Firebase y Google y limpia la pila de navegación hacia `LoginScreen`.
+  - Cobertura de pruebas sobre el inicio de sesión, el registro y el evento de logout.
+
+### HU-04: Gestión del Perfil de Usuario
+- **Como:** Usuario autenticado.
+- **Quiero:** Consultar mi perfil, editar mi nombre y poder eliminar mi cuenta.
+- **Para:** Mantener mis datos actualizados y controlar mi información personal.
+- **Criterios de Aceptación:**
+  - En el primer ingreso se crea el perfil en la base de datos (**POST → 201 Created**).
+  - La pantalla "Mi perfil" muestra nombre, correo y fecha de registro (**GET → 200 OK**).
+  - Editar el nombre reemplaza el perfil (**PUT → 200 OK**).
+  - "Eliminar mi cuenta" pide confirmación, borra el perfil (**DELETE → 204 No Content**) y la cuenta de Firebase.
+  - Cada usuario solo puede leer o modificar su propio perfil (políticas RLS en Supabase).
 ---
 
 ## 1. Definición del Problema
@@ -91,11 +107,16 @@ lib/
 ├── domain/              # Lógica de negocio pura (POO sin dependencias externas)
 │   └── models/          # AtractivoTuristico, CircuitoAlternativo, Usuario, NivelAforo
 ├── data/                # Fuentes de datos, servicios cartográficos y repositorios
-│   ├── services/        # OsrmRoutingService (motor de ruteo) y AforoSinteticoService
+│   ├── config/          # SupabaseConfig (URL del proyecto y publishable key)
+│   ├── services/        # OsrmRoutingService, AforoSinteticoService,
+│   │                    # AuthService (Firebase Auth + Google) y PerfilService (Supabase REST)
 │   ├── datasources/     # Manejo de datasets locales offline y caché de puntos
 │   └── repositories/    # Abstracciones e implementaciones de acceso a datos
 └── presentation/        # Capa de presentación (Widgets reactivos Flutter)
-    └── screens/         # AforoScreen (Mapa interactivo), RutaAlternaScreen (Ficha técnica)
+    └── screens/         # LoginScreen, RegistroScreen, AforoScreen (mapa),
+                         # RutaAlternaScreen (ficha técnica) y PerfilScreen (Mi perfil)
+supabase/
+└── migrations/          # Scripts SQL de la base de datos (tabla perfiles + RLS)
 ```
 
 ### Patrones Aplicados y Justificados
@@ -103,6 +124,8 @@ lib/
 - **Repository Pattern:** Desacopla la interfaz de usuario de las fuentes de datos (archivos locales, APIs geoespaciales o servicios de streaming).
 - **Observer / Reactive Stream:** Utilizado para actualizar el estado de ocupación de los nodos sin necesidad de redibujar el mapa completo.
 - **Strategy (Ruteo Resiliente / Fallback):** `OsrmRoutingService` consulta el servidor peatonal OSRM en tiempo de ejecución; si la conexión celular falla o presenta alta latencia, conmuta de forma transparente a trayectorias precalculadas con waypoints georreferenciados offline.
+- **Singleton + Inyección de Dependencias:** `AuthService.instancia` es la instancia compartida por las pantallas; `AuthService`, `PerfilService` y las pantallas reciben sus dependencias (FirebaseAuth, GoogleSignIn, `http.Client`) por constructor, lo que permite sustituirlas por dobles de prueba.
+- **Repository (REST):** `PerfilService` encapsula el acceso a la tabla `perfiles` de Supabase y traduce los códigos HTTP a excepciones de dominio (`PerfilException`).
 
 ---
 
@@ -112,6 +135,21 @@ lib/
 - **OSRM (Open Source Routing Machine - Foot Profile):** Algoritmo de cálculo de rutas mínimas sobre grafos peatonales (shortest-path), respetando el trazado histórico de calles, esquinas y plazas.
 - **Nominatim API (OpenStreetMap):** Geocodificación directa con `viewbox` restringido a Cusco (`-72.01, -13.48, -71.93, -13.56`), permitiendo buscar calles, locales y referencias urbanas en tiempo real.
 - **Geolocator:** Integración de telemetría GPS para posicionamiento del usuario y autoenfoque de cámara.
+- **Firebase Auth + Google Sign-In:** Autenticación con correo/contraseña y con cuenta de Google; la sesión persiste en el dispositivo.
+- **Supabase (PostgreSQL + API REST):** Base de datos de perfiles consumida mediante HTTP con el paquete `http`. Supabase valida el ID token de Firebase (*Third-Party Auth*), y las políticas RLS restringen cada fila a su dueño.
+
+### 4.1 API REST de Perfiles (Supabase / PostgREST)
+
+Endpoint base: `https://etuvfkrhkkbhuahqkvxo.supabase.co/rest/v1/perfiles`. Cada petición envía las cabeceras `apikey` (publishable key) y `Authorization: Bearer <ID token de Firebase>`.
+
+| Operación | Verbo | Endpoint | Idempotente | Éxito | Errores manejados |
+| :--- | :--- | :--- | :---: | :--- | :--- |
+| Consultar perfil | `GET` | `/perfiles?id=eq.{uid}` | Sí | `200 OK` | `404` (sin filas), `401/403`, `500` |
+| Crear perfil (primer ingreso) | `POST` | `/perfiles` | No | `201 Created` | `400` (datos inválidos), `409` (ya existe) |
+| Editar perfil | `PUT` | `/perfiles?id=eq.{uid}` | Sí | `200 OK` | `404`, `401/403`, `500` |
+| Eliminar perfil | `DELETE` | `/perfiles?id=eq.{uid}` | Sí | `204 No Content` | `404`, `401/403`, `500` |
+
+Los fallos de red y los tiempos de espera (8 s) se reportan como error de conexión sin bloquear el ingreso a la app.
 
 ---
 
@@ -235,6 +273,30 @@ Descargar paquetes y dependencias:
 flutter pub get
 ```
 
+### Configuración de Firebase (obligatoria para compilar)
+
+El archivo `android/app/google-services.json` **no se versiona** (está en `.gitignore`). Cada integrante debe:
+
+1. Pedir acceso al proyecto de Firebase **`turismo-seguro-cusco`** (Configuración del proyecto → Usuarios y permisos).
+2. Obtener la huella SHA-1 de su equipo:
+   ```bash
+   cd android
+   ./gradlew signingReport   # copiar el SHA1 de la variante "debug"
+   ```
+3. En Firebase → Configuración del proyecto → app Android `com.turismoseguro.turismo_inteligente_cusco_app` → **Agregar huella digital** y pegar el SHA-1.
+4. Descargar `google-services.json` y colocarlo en `android/app/`.
+5. Verificar en Authentication → Método de acceso que estén habilitados **Google** y **Correo electrónico/contraseña**.
+
+> Sin la huella SHA-1 registrada, Google Sign-In falla con `ApiException: 10`.
+
+### Configuración de Supabase (base de datos)
+
+La app ya incluye la URL y la *publishable key* en `lib/data/config/supabase_config.dart` (son públicas; la seguridad la dan las políticas RLS). **Nunca** se debe subir la *secret key*. Para preparar un proyecto de Supabase:
+
+1. En **SQL Editor**, ejecutar `supabase/migrations/001_crear_tabla_perfiles.sql` (crea la tabla `perfiles` y sus políticas RLS).
+2. En **Authentication → Third-Party Auth → Add provider → Firebase**, registrar el Project ID `turismo-seguro-cusco`.
+3. Para trabajar en equipo: Organization Settings → **Team** → invitar a los integrantes.
+
 Ejecutar la suite de pruebas:
 
 ```bash
@@ -263,8 +325,9 @@ Cusco — Perú — 2026
 El proyecto cuenta con una batería de pruebas automatizadas que cubren la arquitectura de software: capa de dominio, servicios de enrutamiento y componentes de interfaz reactiva.
 
 ### Métricas de Calidad
-- **Batería de Pruebas:** 51/51 pruebas unitarias y de widgets ejecutadas exitosamente (100% pass rate).
-- **Cobertura de Código (Line Coverage):** **90.44%** (Superando el umbral mínimo exigido del 90.00%).
+- **Batería de Pruebas:** 129/129 pruebas unitarias y de widgets ejecutadas exitosamente (100% pass rate).
+- **Cobertura de Código (Line Coverage):** **93.29%** (Superando el umbral mínimo exigido del 90.00%).
+- **Dobles de Prueba:** Firebase y Google se simulan con `firebase_auth_mocks`, `google_sign_in_mocks` y `mock_exceptions`; la API de Supabase con `MockClient` (paquete `http`) y un servidor falso en memoria (`test/helpers/supabase_falso.dart`).
 - **Análisis Estático:** `flutter analyze --no-fatal-infos` sin errores bloqueantes.
 - **Integración Continua (CI/CD):** Pipeline de GitHub Actions validado en verde (`qa_validation`).
 

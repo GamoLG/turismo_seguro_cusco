@@ -8,10 +8,12 @@ import 'package:http/http.dart' as http;
 import '../../domain/models/atractivo_turistico.dart';
 import '../../domain/models/circuito_alternativo.dart';
 import '../../domain/models/nivel_aforo.dart';
+import '../../domain/models/ruta_peatonal.dart';
 import 'ruta_alterna_screen.dart';
 import '../../data/services/osrm_routing_service.dart';
 import 'login_screen.dart';
 import '../../data/services/auth_service.dart';
+import 'perfil_screen.dart';
 
 enum FiltroAforo { todos, soloCriticos, zonasLibres }
 
@@ -33,7 +35,10 @@ class ResultadoBusqueda {
 }
 
 class AforoScreen extends StatefulWidget {
-  const AforoScreen({super.key});
+  /// Cliente HTTP para el motor de rutas OSRM (inyectable en pruebas).
+  final http.Client? clienteRutas;
+
+  const AforoScreen({super.key, this.clienteRutas});
 
   @override
   State<AforoScreen> createState() => _AforoScreenState();
@@ -49,6 +54,13 @@ class _AforoScreenState extends State<AforoScreen> {
   String? _circuitoSeleccionadoId;
   List<LatLng> _puntosRutaActiva = [];
   bool _cargandoRuta = false;
+
+  /// Ruta a pie desde la ubicación GPS del usuario hasta el lugar seleccionado.
+  RutaPeatonal? _rutaDesdeUbicacion;
+  bool _calculandoRutaDesdeUbicacion = false;
+
+  /// Distancia máxima (km) para ofrecer una ruta a pie dentro de Cusco.
+  static const double _distanciaMaximaKm = 30;
   FiltroAforo _filtroActual = FiltroAforo.todos;
 
   final List<AtractivoTuristico> _atractivos = [
@@ -308,24 +320,181 @@ class _AforoScreenState extends State<AforoScreen> {
     _obtenerUbicacionActual();
   }
 
-  Future<void> _obtenerUbicacionActual() async {
-    LocationPermission permission = await Geolocator.checkPermission();
-    if (permission == LocationPermission.denied) {
-      permission = await Geolocator.requestPermission();
+  /// Solicita permiso y obtiene la posición GPS actual.
+  /// Devuelve true si se obtuvo una ubicación real del dispositivo.
+  Future<bool> _obtenerUbicacionActual() async {
+    try {
+      LocationPermission permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission != LocationPermission.whileInUse && permission != LocationPermission.always) {
+        return false;
+      }
+      final pos = await Geolocator.getCurrentPosition(
+        desiredAccuracy: LocationAccuracy.high,
+      );
+      if (mounted) {
+        setState(() {
+          _ubicacionUsuario = LatLng(pos.latitude, pos.longitude);
+          _ubicacionObtenida = true;
+        });
+      }
+      return true;
+    } catch (_) {
+      return false;
     }
-    if (permission == LocationPermission.whileInUse || permission == LocationPermission.always) {
-      try {
-        final pos = await Geolocator.getCurrentPosition(
-          desiredAccuracy: LocationAccuracy.high,
+  }
+
+  static LatLng _coordenadaDe(AtractivoTuristico atractivo) {
+    final partes = atractivo.coordenadasGps.split(',');
+    return LatLng(double.parse(partes[0]), double.parse(partes[1]));
+  }
+
+  /// Traza la ruta a pie desde la ubicación actual del usuario hasta [destino].
+  /// Si ya hay una ruta trazada, la quita.
+  Future<void> _trazarRutaDesdeMiUbicacion(LatLng destino) async {
+    if (_rutaDesdeUbicacion != null) {
+      _quitarRutaDesdeUbicacion();
+      return;
+    }
+
+    setState(() => _calculandoRutaDesdeUbicacion = true);
+    try {
+      final hayUbicacion = await _obtenerUbicacionActual();
+      if (!hayUbicacion) {
+        _mostrarAviso(
+          'No pudimos obtener tu ubicación. Activa el GPS y permite el acceso a la ubicación.',
         );
-        if (mounted) {
-          setState(() {
-            _ubicacionUsuario = LatLng(pos.latitude, pos.longitude);
-            _ubicacionObtenida = true;
-          });
-        }
-      } catch (_) {}
+        return;
+      }
+
+      final origen = _ubicacionUsuario;
+      final distanciaKm = const Distance().as(LengthUnit.Kilometer, origen, destino);
+      if (distanciaKm > _distanciaMaximaKm) {
+        _mostrarAviso(
+          'Estás a ${distanciaKm.round()} km de este lugar. Las rutas a pie solo están disponibles dentro de Cusco.',
+        );
+        return;
+      }
+
+      final ruta = await OsrmRoutingService.obtenerRutaDetallada(
+        origen,
+        destino,
+        client: widget.clienteRutas,
+        tiempoLimite: const Duration(seconds: 8),
+      );
+      if (!mounted) return;
+      if (ruta == null || ruta.puntos.isEmpty) {
+        _mostrarAviso('No se pudo calcular la ruta. Revisa tu conexión a internet.');
+        return;
+      }
+
+      setState(() {
+        _rutaDesdeUbicacion = ruta;
+        _circuitoSeleccionadoId = null; // reemplaza a un desvío trazado
+        _puntosRutaActiva = ruta.puntos;
+      });
+      _mapController.fitCamera(
+        CameraFit.bounds(
+          bounds: LatLngBounds.fromPoints([origen, destino, ...ruta.puntos]),
+          padding: const EdgeInsets.only(top: 140, bottom: 300, left: 45, right: 45),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _calculandoRutaDesdeUbicacion = false);
     }
+  }
+
+  void _quitarRutaDesdeUbicacion() {
+    setState(() {
+      _rutaDesdeUbicacion = null;
+      _puntosRutaActiva = [];
+    });
+  }
+
+  void _mostrarAviso(String mensaje) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(mensaje), backgroundColor: Colors.orange.shade800),
+    );
+  }
+
+  /// Botón "Cómo llegar desde mi ubicación" o, si ya hay ruta, su resumen.
+  Widget _buildComoLlegar(LatLng destino, {bool destinoSaturado = false}) {
+    final ruta = _rutaDesdeUbicacion;
+
+    if (ruta == null) {
+      return SizedBox(
+        width: double.infinity,
+        height: 40,
+        child: OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(
+            foregroundColor: Colors.indigo,
+            side: const BorderSide(color: Colors.indigo),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          ),
+          onPressed: _calculandoRutaDesdeUbicacion ? null : () => _trazarRutaDesdeMiUbicacion(destino),
+          icon: _calculandoRutaDesdeUbicacion
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.indigo),
+                )
+              : const Icon(Icons.directions_walk, size: 18),
+          label: Text(
+            _calculandoRutaDesdeUbicacion ? 'Calculando ruta...' : 'Cómo llegar desde mi ubicación',
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFFE3F2FD),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFF90CAF9)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.directions_walk, color: Color(0xFF1565C0), size: 20),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '${ruta.textoDuracion} · ${ruta.textoDistancia} desde tu ubicación',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF0D47A1),
+                  ),
+                ),
+              ),
+              TextButton(
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  minimumSize: const Size(0, 30),
+                ),
+                onPressed: _quitarRutaDesdeUbicacion,
+                child: const Text('Quitar ruta', style: TextStyle(fontSize: 12)),
+              ),
+            ],
+          ),
+          if (destinoSaturado)
+            const Padding(
+              padding: EdgeInsets.only(top: 4),
+              child: Text(
+                'Este lugar está saturado ahora. Considera las rutas alternas de arriba.',
+                style: TextStyle(fontSize: 11.5, color: Color(0xFFC62828), fontWeight: FontWeight.w500),
+              ),
+            ),
+        ],
+      ),
+    );
   }
 
   List<AtractivoTuristico> get _atractivosFiltrados {
@@ -410,6 +579,7 @@ class _AforoScreenState extends State<AforoScreen> {
       _circuitoSeleccionadoId = null;
       _puntosRutaActiva = [];
       _cargandoRuta = false;
+      _rutaDesdeUbicacion = null;
     });
     final partes = atractivo.coordenadasGps.split(',');
     final pos = LatLng(double.parse(partes[0]), double.parse(partes[1]));
@@ -423,8 +593,19 @@ class _AforoScreenState extends State<AforoScreen> {
       _circuitoSeleccionadoId = null;
       _puntosRutaActiva = [];
       _cargandoRuta = false;
+      _rutaDesdeUbicacion = null;
     });
     _mapController.move(lugar.coordenada, 17.0);
+  }
+
+  /// true si hay un usuario autenticado (no invitado). Si Firebase no está
+  /// disponible se trata como modo invitado.
+  bool get _haySesionIniciada {
+    try {
+      return AuthService.instancia.usuarioFirebaseActual != null;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Cierra la sesión en Firebase y Google (para que la próxima vez se pueda
@@ -451,6 +632,7 @@ class _AforoScreenState extends State<AforoScreen> {
       _circuitoSeleccionadoId = null;
       _puntosRutaActiva = [];
       _cargandoRuta = false;
+      _rutaDesdeUbicacion = null;
     });
   }
 
@@ -468,13 +650,15 @@ class _AforoScreenState extends State<AforoScreen> {
     setState(() {
       _circuitoSeleccionadoId = id;
       _cargandoRuta = true;
+      _rutaDesdeUbicacion = null; // el desvío reemplaza a la ruta desde la ubicación
     });
 
     final partes = _atractivoSeleccionado!.coordenadasGps.split(',');
     final origen = LatLng(double.parse(partes[0]), double.parse(partes[1]));
     final destino = opcion['destino'] as LatLng;
 
-    List<LatLng> rutaCalculada = await OsrmRoutingService.obtenerRutaPeatonal(origen, destino);
+    List<LatLng> rutaCalculada =
+        await OsrmRoutingService.obtenerRutaPeatonal(origen, destino, client: widget.clienteRutas);
 
     if (rutaCalculada.isEmpty || rutaCalculada.length > 80) {
       rutaCalculada = List<LatLng>.from(opcion['puntosDirectos'] as List);
@@ -765,6 +949,11 @@ class _AforoScreenState extends State<AforoScreen> {
               ),
             ],
             const SizedBox(height: 10),
+            _buildComoLlegar(
+              _coordenadaDe(atractivo),
+              destinoSaturado: esSaturado && tieneOpcionesDesvio,
+            ),
+            const SizedBox(height: 8),
             if (atractivo.circuitoAlternativo != null)
               SizedBox(
                 width: double.infinity,
@@ -868,6 +1057,8 @@ class _AforoScreenState extends State<AforoScreen> {
               ],
             ),
           ),
+          const SizedBox(height: 10),
+          _buildComoLlegar(lugar.coordenada),
         ],
       ),
     );
@@ -881,6 +1072,15 @@ class _AforoScreenState extends State<AforoScreen> {
         backgroundColor: Colors.indigo,
         foregroundColor: Colors.white,
         actions: [
+          if (_haySesionIniciada)
+            IconButton(
+              icon: const Icon(Icons.account_circle_outlined),
+              tooltip: 'Mi perfil',
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (context) => const PerfilScreen()),
+              ),
+            ),
           IconButton(
             icon: const Icon(Icons.logout),
             tooltip: 'Cerrar sesión',

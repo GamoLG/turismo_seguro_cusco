@@ -161,6 +161,95 @@ void main() {
     });
   });
 
+  group('AuthService - gestión de la cuenta', () {
+    test('actualizarNombre cambia el nombre visible del usuario', () async {
+      // Usuario propio para no modificar el compartido por otras pruebas.
+      final usuario = MockUser(uid: 'uid-nombre', email: 'n@gmail.com', displayName: 'Antes');
+      final servicio = _servicio(auth: MockFirebaseAuth(mockUser: usuario, signedIn: true));
+
+      await servicio.actualizarNombre('  Nombre Nuevo ');
+
+      expect(servicio.usuarioFirebaseActual?.displayName, 'Nombre Nuevo');
+    });
+
+    test('actualizarNombre sin sesión lanza SIN_SESION', () async {
+      await expectLater(
+        _servicio().actualizarNombre('Nombre'),
+        throwsA(isA<AuthException>().having((e) => e.codigo, 'codigo', 'SIN_SESION')),
+      );
+    });
+
+    test('eliminarCuenta borra el usuario de Firebase y cierra Google', () async {
+      final google = GoogleSignInDePrueba();
+      final servicio = _servicio(googleSignIn: google);
+      await servicio.iniciarSesionConGoogle();
+
+      await servicio.eliminarCuenta();
+
+      expect(servicio.usuarioFirebaseActual, isNull);
+      expect(google.sesionCerrada, isTrue);
+    });
+
+    test('eliminarCuenta sin sesión lanza SIN_SESION', () async {
+      await expectLater(
+        _servicio().eliminarCuenta(),
+        throwsA(isA<AuthException>().having((e) => e.codigo, 'codigo', 'SIN_SESION')),
+      );
+    });
+
+    test('eliminarCuenta sin inicio de sesión reciente lanza mensaje traducido', () async {
+      final usuario = MockUser(uid: 'uid-x', email: 'x@gmail.com', displayName: 'X');
+      whenCalling(Invocation.method(#delete, null))
+          .on(usuario)
+          .thenThrow(FirebaseAuthException(code: 'requires-recent-login'));
+      final servicio = _servicio(auth: MockFirebaseAuth(mockUser: usuario, signedIn: true));
+
+      await expectLater(
+        servicio.eliminarCuenta(),
+        throwsA(isA<AuthException>()
+            .having((e) => e.codigo, 'codigo', 'requires-recent-login')
+            .having((e) => e.mensaje, 'mensaje', contains('vuelve a iniciar sesión'))),
+      );
+    });
+  });
+
+  group('AuthService - traducción de errores de Firebase', () {
+    const casos = {
+      'invalid-credential': 'Correo o contraseña incorrectos.',
+      'user-not-found': 'Correo o contraseña incorrectos.',
+      'invalid-email': 'El correo electrónico no es válido.',
+      'user-disabled': 'Esta cuenta ha sido deshabilitada.',
+      'too-many-requests': 'Demasiados intentos. Espera unos minutos e inténtalo de nuevo.',
+      'network-request-failed': 'Sin conexión a internet. Verifica tu red e inténtalo de nuevo.',
+      'operation-not-allowed': 'Este método de inicio de sesión no está habilitado.',
+    };
+
+    casos.forEach((codigo, mensajeEsperado) {
+      test('$codigo → "$mensajeEsperado"', () async {
+        final auth = _authQueFalla(#signInWithEmailAndPassword, FirebaseAuthException(code: codigo));
+
+        await expectLater(
+          _servicio(auth: auth).iniciarSesion(email: 'a@b.com', password: 'x'),
+          throwsA(isA<AuthException>().having((e) => e.mensaje, 'mensaje', mensajeEsperado)),
+        );
+      });
+    });
+
+    test('registro: contraseña débil y código desconocido', () async {
+      final debil = _authQueFalla(#createUserWithEmailAndPassword, FirebaseAuthException(code: 'weak-password'));
+      await expectLater(
+        _servicio(auth: debil).registrarUsuario(nombreCompleto: 'Ana', email: 'a@b.com', password: '1'),
+        throwsA(isA<AuthException>().having((e) => e.mensaje, 'mensaje', contains('demasiado débil'))),
+      );
+
+      final desconocido = _authQueFalla(#createUserWithEmailAndPassword, FirebaseAuthException(code: 'otro'));
+      await expectLater(
+        _servicio(auth: desconocido).registrarUsuario(nombreCompleto: 'Ana', email: 'a@b.com', password: '123456'),
+        throwsA(isA<AuthException>().having((e) => e.mensaje, 'mensaje', 'No se pudo crear la cuenta.')),
+      );
+    });
+  });
+
   group('AuthService - correo y contraseña', () {
     test('registrarUsuario crea la cuenta y guarda el nombre', () async {
       final auth = MockFirebaseAuth();

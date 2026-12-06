@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../../domain/models/usuario_model.dart';
@@ -97,6 +98,23 @@ class PerfilService {
     } on PerfilException catch (e) {
       if (!e.esNoEncontrado) rethrow;
       return crearPerfil(usuario, tokenFirebase: tokenFirebase);
+    }
+  }
+
+  /// Como [sincronizarPerfil], pero obtiene el token con [obtenerToken] y nunca
+  /// lanza: devuelve el perfil sincronizado, o null si no se pudo (sin sesión,
+  /// sin red o error del servidor). Pensado para no bloquear el ingreso a la app.
+  Future<UsuarioModel?> sincronizarSinFallar(
+    UsuarioModel usuario, {
+    required Future<String?> Function() obtenerToken,
+  }) async {
+    try {
+      final token = await obtenerToken();
+      if (token == null) return null;
+      return await sincronizarPerfil(usuario, tokenFirebase: token);
+    } catch (e) {
+      debugPrint('Sincronización de perfil fallida: $e');
+      return null;
     }
   }
 
