@@ -113,38 +113,8 @@ void main() {
     });
   });
 
-  group('AuthService', () {
-    test('No reporta backend conectado', () {
-      expect(AuthService.instancia.tieneBackendConectado, isFalse);
-    });
-
-    test('Registro lanza AuthException al no existir backend', () async {
-      await expectLater(
-        AuthService.instancia.registrarUsuario(
-          nombreCompleto: 'Turista de Prueba',
-          email: 'turista@unsaac.edu.pe',
-          password: 'seguridad2026',
-        ),
-        throwsA(
-          isA<AuthException>().having(
-            (e) => e.codigo,
-            'codigo',
-            'BACKEND_NO_CONECTADO',
-          ),
-        ),
-      );
-    });
-
-    test('Inicio de sesión completa su simulación de latencia', () async {
-      await expectLater(
-        AuthService.instancia.iniciarSesion(
-          email: 'turista@unsaac.edu.pe',
-          password: 'seguridad2026',
-        ),
-        completes,
-      );
-    });
-
+  group('AuthException', () {
+    // Las pruebas del flujo real con Firebase/Google están en auth_service_test.dart.
     test('AuthException expone su mensaje en toString', () {
       final excepcion = AuthException('Fallo de autenticación', codigo: 'X');
       expect(excepcion.toString(), 'Fallo de autenticación');

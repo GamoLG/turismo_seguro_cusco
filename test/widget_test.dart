@@ -1,6 +1,11 @@
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'helpers/dobles_auth.dart';
+import 'package:mock_exceptions/mock_exceptions.dart';
+import 'package:turismo_inteligente_cusco_app/data/services/auth_service.dart';
 import 'package:turismo_inteligente_cusco_app/domain/models/circuito_alternativo.dart';
 import 'package:turismo_inteligente_cusco_app/main.dart';
 import 'package:turismo_inteligente_cusco_app/presentation/screens/aforo_screen.dart';
@@ -9,6 +14,11 @@ import 'package:turismo_inteligente_cusco_app/presentation/screens/registro_scre
 import 'package:turismo_inteligente_cusco_app/presentation/screens/ruta_alterna_screen.dart';
 
 void main() {
+  // Cada prueba usa dobles de Firebase/Google en lugar de los servicios reales.
+  setUp(() {
+    AuthService.instancia = AuthService(auth: MockFirebaseAuth(), googleSignIn: GoogleSignInDePrueba());
+  });
+
   setUpAll(() {
     TestWidgetsFlutterBinding.ensureInitialized();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -151,8 +161,23 @@ void main() {
       expect(find.text('Ingrese una contraseña'), findsOneWidget);
     });
 
-    testWidgets('Envío con formulario válido muestra diálogo explicativo de backend desconectado', (WidgetTester tester) async {
-      await tester.pumpWidget(const MaterialApp(home: RegistroScreen()));
+    /// Abre RegistroScreen sobre una pantalla base y envía un formulario válido.
+    Future<void> enviarRegistroValido(WidgetTester tester) async {
+      await tester.pumpWidget(MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const RegistroScreen()),
+              ),
+              child: const Text('Ir a registro'),
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('Ir a registro'));
+      await tester.pumpAndSettle();
 
       final campos = find.byType(TextFormField);
       await tester.enterText(campos.at(0), 'Diego Shaid');
@@ -163,18 +188,36 @@ void main() {
       final botonCrear = find.text('Crear cuenta');
       await tester.ensureVisible(botonCrear);
       await tester.tap(botonCrear);
-      await tester.pump(); // Inicia estado de carga
-
-      // Avanzar temporizador simulado de latencia (800ms)
-      await tester.pump(const Duration(milliseconds: 900));
       await tester.pumpAndSettle();
+    }
+
+    testWidgets('Envío válido crea la cuenta en Firebase y vuelve atrás', (WidgetTester tester) async {
+      final auth = MockFirebaseAuth();
+      AuthService.instancia = AuthService(auth: auth, googleSignIn: GoogleSignInDePrueba());
+
+      await enviarRegistroValido(tester);
+
+      expect(find.text('Cuenta creada exitosamente.'), findsOneWidget);
+      expect(find.byType(RegistroScreen), findsNothing);
+      expect(auth.currentUser?.displayName, 'Diego Shaid');
+    });
+
+    testWidgets('Si Firebase rechaza el registro muestra diálogo explicativo', (WidgetTester tester) async {
+      final auth = MockFirebaseAuth();
+      whenCalling(Invocation.method(#createUserWithEmailAndPassword, null)).on(auth).thenThrow(
+            FirebaseAuthException(code: 'email-already-in-use', message: 'El correo ya está registrado.'),
+          );
+      AuthService.instancia = AuthService(auth: auth, googleSignIn: GoogleSignInDePrueba());
+
+      await enviarRegistroValido(tester);
 
       expect(find.text('Autenticación'), findsOneWidget);
-      expect(find.text('Entendido'), findsOneWidget);
+      expect(find.text('El correo ya está registrado.'), findsOneWidget);
 
       await tester.tap(find.text('Entendido'));
       await tester.pumpAndSettle();
       expect(find.text('Autenticación'), findsNothing);
+      expect(find.byType(RegistroScreen), findsOneWidget);
     });
   });
 

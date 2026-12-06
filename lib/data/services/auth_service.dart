@@ -1,5 +1,6 @@
 import '../../domain/models/usuario_model.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
@@ -18,11 +19,27 @@ class AuthException implements Exception {
 ///
 /// Gestiona operaciones con Firebase Authentication y Google Sign-In.
 class AuthService {
-  AuthService._();
-  static final AuthService instancia = AuthService._();
+  /// Las dependencias se inyectan para poder sustituirlas por dobles de prueba.
+  /// Si se omiten, se usan las instancias reales de Firebase y Google.
+  AuthService({FirebaseAuth? auth, GoogleSignIn? googleSignIn})
+      : _authInyectado = auth,
+        _googleSignInInyectado = googleSignIn;
 
-  final FirebaseAuth _auth = FirebaseAuth.instance;
-  final GoogleSignIn _googleSignIn = GoogleSignIn();
+  static AuthService _instancia = AuthService();
+
+  /// Instancia compartida (Singleton) usada por las pantallas.
+  static AuthService get instancia => _instancia;
+
+  /// Permite a las pruebas reemplazar la instancia compartida.
+  @visibleForTesting
+  static set instancia(AuthService servicio) => _instancia = servicio;
+
+  final FirebaseAuth? _authInyectado;
+  final GoogleSignIn? _googleSignInInyectado;
+
+  // Inicialización perezosa: Firebase solo se toca cuando realmente se usa.
+  late final FirebaseAuth _auth = _authInyectado ?? FirebaseAuth.instance;
+  late final GoogleSignIn _googleSignIn = _googleSignInInyectado ?? GoogleSignIn();
 
   /// Ahora Firebase está conectado y configurado en el proyecto.
   bool get tieneBackendConectado => true;

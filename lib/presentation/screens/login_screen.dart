@@ -6,7 +6,10 @@ import 'package:turismo_inteligente_cusco_app/data/services/perfil_service.dart'
 import 'package:turismo_inteligente_cusco_app/domain/models/usuario_model.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  /// Servicio de perfiles inyectable (útil en pruebas). Por defecto usa Supabase.
+  final PerfilService? perfilService;
+
+  const LoginScreen({super.key, this.perfilService});
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -18,7 +21,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _passwordController = TextEditingController();
   bool _obscureText = true;
   bool _cargandoGoogle = false;
-  final PerfilService _perfilService = PerfilService();
+  late final PerfilService _perfilService = widget.perfilService ?? PerfilService();
 
   @override
   void dispose() {
