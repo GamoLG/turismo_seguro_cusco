@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'aforo_screen.dart';
 import 'registro_screen.dart';
 import 'package:turismo_inteligente_cusco_app/data/services/auth_service.dart';
+import 'package:turismo_inteligente_cusco_app/data/services/perfil_service.dart';
+import 'package:turismo_inteligente_cusco_app/domain/models/usuario_model.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -16,6 +18,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _passwordController = TextEditingController();
   bool _obscureText = true;
   bool _cargandoGoogle = false;
+  final PerfilService _perfilService = PerfilService();
 
   @override
   void dispose() {
@@ -40,16 +43,36 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
+  /// Obtiene el perfil del usuario en Supabase o lo crea en su primer ingreso.
+  /// Un fallo aquí no impide entrar a la app; solo se avisa al usuario.
+  Future<bool> _sincronizarPerfil(UsuarioModel usuario) async {
+    try {
+      final token = await AuthService.instancia.obtenerTokenId();
+      if (token == null) return false;
+      await _perfilService.sincronizarPerfil(usuario, tokenFirebase: token);
+      return true;
+    } on PerfilException catch (e) {
+      debugPrint('Sincronización de perfil fallida (${e.codigoHttp}): ${e.mensaje}');
+      return false;
+    } catch (e) {
+      debugPrint('No se pudo obtener el token de Firebase: $e');
+      return false;
+    }
+  }
+
   Future<void> _iniciarConGoogle() async {
     setState(() => _cargandoGoogle = true);
     try {
       final usuario = await AuthService.instancia.iniciarSesionConGoogle();
+      final perfilGuardado = await _sincronizarPerfil(usuario);
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Bienvenido, ${usuario.nombreCompleto}'),
-          backgroundColor: Colors.green.shade700,
+          content: Text(perfilGuardado
+              ? 'Bienvenido, ${usuario.nombreCompleto}'
+              : 'Bienvenido, ${usuario.nombreCompleto}. No se pudo sincronizar tu perfil.'),
+          backgroundColor: perfilGuardado ? Colors.green.shade700 : Colors.orange.shade800,
         ),
       );
 
@@ -190,6 +213,22 @@ class _LoginScreenState extends State<LoginScreen> {
                         Image.network(
                           'https://developers.google.com/identity/images/g-logo.png',
                           height: 22,
+                          width: 22,
+                          // Sin conexión, mostrar una "G" en lugar del widget de error.
+                          errorBuilder: (context, error, stackTrace) => const SizedBox(
+                            height: 22,
+                            width: 22,
+                            child: Center(
+                              child: Text(
+                                'G',
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFF4285F4),
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
                         const SizedBox(width: 12),
                         const Text(

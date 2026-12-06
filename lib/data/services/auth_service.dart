@@ -1,5 +1,6 @@
 import '../../domain/models/usuario_model.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/services.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
 /// Excepción personalizada para errores del flujo de autenticación.
@@ -28,6 +29,10 @@ class AuthService {
 
   /// Retorna el usuario actualmente autenticado en Firebase, si existe.
   User? get usuarioFirebaseActual => _auth.currentUser;
+
+  /// ID token (JWT) de Firebase del usuario actual, usado para autorizar
+  /// peticiones a Supabase. Retorna null si no hay sesión activa.
+  Future<String?> obtenerTokenId() async => _auth.currentUser?.getIdToken();
 
   /// Stream para escuchar cambios en la sesión de autenticación.
   Stream<User?> get cambiosEstadoAuth => _auth.authStateChanges();
@@ -66,10 +71,18 @@ class AuthService {
         fechaRegistro: firebaseUser.metadata.creationTime ?? DateTime.now(),
       );
     } on FirebaseAuthException catch (e) {
+      if (e.code == 'network-request-failed') {
+        throw AuthException('Sin conexión a internet. Verifica tu red e inténtalo de nuevo.', codigo: 'SIN_RED');
+      }
       throw AuthException(
         e.message ?? 'Error de autenticación con los servicios de Firebase.',
         codigo: e.code,
       );
+    } on PlatformException catch (e) {
+      if (e.code == GoogleSignIn.kNetworkError) {
+        throw AuthException('Sin conexión a internet. Verifica tu red e inténtalo de nuevo.', codigo: 'SIN_RED');
+      }
+      throw AuthException('Error de Google Sign-In (${e.code}): ${e.message ?? ''}', codigo: e.code);
     } catch (e) {
       if (e is AuthException) rethrow;
       throw AuthException('Error inesperado al conectar con Google: $e');

@@ -11,6 +11,7 @@ import '../../domain/models/nivel_aforo.dart';
 import 'ruta_alterna_screen.dart';
 import '../../data/services/osrm_routing_service.dart';
 import 'login_screen.dart';
+import '../../data/services/auth_service.dart';
 
 enum FiltroAforo { todos, soloCriticos, zonasLibres }
 
@@ -424,6 +425,23 @@ class _AforoScreenState extends State<AforoScreen> {
       _cargandoRuta = false;
     });
     _mapController.move(lugar.coordenada, 17.0);
+  }
+
+  /// Cierra la sesión en Firebase y Google (para que la próxima vez se pueda
+  /// elegir otra cuenta) y vuelve al login destruyendo la pila de navegación.
+  Future<void> _cerrarSesion() async {
+    try {
+      await AuthService.instancia.cerrarSesion();
+    } catch (e) {
+      // Sin sesión activa (p. ej. modo invitado) igualmente se vuelve al login.
+      debugPrint('Cierre de sesión sin sesión activa: $e');
+    }
+    if (!mounted) return;
+    Navigator.pushAndRemoveUntil(
+      context,
+      MaterialPageRoute(builder: (context) => const LoginScreen()),
+      (route) => false,
+    );
   }
 
   void _cerrarDetalle() {
@@ -866,12 +884,7 @@ class _AforoScreenState extends State<AforoScreen> {
           IconButton(
             icon: const Icon(Icons.logout),
             tooltip: 'Cerrar sesión',
-            onPressed: () {
-              Navigator.pushAndRemoveUntil(
-                  context,
-                  MaterialPageRoute(builder: (context) => const LoginScreen()),
-                      (route) => false);
-            },
+            onPressed: _cerrarSesion,
           ),
         ],
       ),
