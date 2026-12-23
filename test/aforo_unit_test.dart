@@ -218,6 +218,8 @@ void main() {
     test('Maneja aforoMaximo <= 0 retornando 0', () {
       expect(servicio.generarAforoHorario(0, hora: 11), 0);
       expect(servicio.generarAforoHorario(-10, hora: 11), 0);
+      expect(servicio.generarAforoPorZona(0, 'hatun_rumiyoc', hora: 11), 0);
+      expect(servicio.generarAforoPorZona(-5, 'calle_maruri', hora: 14), 0);
     });
 
     test('Genera aforo crítico (>=80%) en horas punta (10:00 a 13:00 hrs)', () {
@@ -241,6 +243,27 @@ void main() {
     test('Genera aforo valle (<50%) en horas tempranas o nocturnas', () {
       final aforoValle = servicio.generarAforoHorario(100, hora: 6);
       expect(aforoValle, lessThanOrEqualTo(49));
+    });
+
+    test('generarAforoPorZona diferencia estados por perfil y franja horaria', () {
+      // Hora punta (11:00): rojo, amarillo y verde simultáneamente
+      expect(servicio.generarAforoPorZona(200, 'hatun_rumiyoc', hora: 11), inInclusiveRange(160, 200));
+      expect(servicio.generarAforoPorZona(180, 'calle_loreto', hora: 11), inInclusiveRange(90, 143));
+      expect(servicio.generarAforoPorZona(450, 'calle_maruri', hora: 11), inInclusiveRange(0, 224));
+
+      // Hora moderada (14:00): mantiene mezcla realista de los tres colores
+      expect(servicio.generarAforoPorZona(160, 'cuesta_san_blas', hora: 14), inInclusiveRange(128, 160));
+      expect(servicio.generarAforoPorZona(350, 'plaza_san_blas', hora: 14), inInclusiveRange(175, 279));
+      expect(servicio.generarAforoPorZona(500, 'circuito_san_cristobal', hora: 14), inInclusiveRange(0, 249));
+
+      // Hora valle (21:00): nodos críticos bajan a moderado y los demás a óptimo
+      expect(servicio.generarAforoPorZona(220, 'calle_triunfo', hora: 21), inInclusiveRange(110, 175));
+      expect(servicio.generarAforoPorZona(180, 'calle_loreto', hora: 21), inInclusiveRange(0, 89));
+      expect(servicio.generarAforoPorZona(320, 'calle_choquechaka', hora: 21), inInclusiveRange(0, 159));
+
+      // Nodo no catalogado: usa el comportamiento horario genérico
+      expect(servicio.generarAforoPorZona(100, 'atr_desconocido', hora: 11), inInclusiveRange(80, 100));
+      expect(servicio.generarAforoPorZona(100, 'atr_desconocido', hora: 6), inInclusiveRange(0, 49));
     });
 
     test('Calcula degradación de velocidad peatonal según porcentaje de aforo', () {
@@ -301,8 +324,35 @@ void main() {
       expect(lista[1].circuitoAlternativo, isNull);
     });
 
-    test('emitirFlujoSensores produce actualizaciones periódicas estocásticas', () async {
+    test('emitirFlujoSensores produce estados mixtos simultáneos por perfil de zona', () async {
       final base = [
+        AtractivoTuristico(
+          idAtractivo: 'hatun_rumiyoc',
+          nombre: 'Hatun Rumiyoc',
+          tramo: 'Triunfo - San Blas',
+          coordenadasGps: '-13.5159,-71.9772',
+          aforoMaximo: 200,
+          aforoActual: 178,
+          velocidadTransito: 0.18,
+        ),
+        AtractivoTuristico(
+          idAtractivo: 'calle_loreto',
+          nombre: 'Calle Loreto',
+          tramo: 'Acllahuasi',
+          coordenadasGps: '-13.5173,-71.9787',
+          aforoMaximo: 180,
+          aforoActual: 115,
+          velocidadTransito: 0.90,
+        ),
+        AtractivoTuristico(
+          idAtractivo: 'calle_maruri',
+          nombre: 'Calle Maruri',
+          tramo: 'Av. El Sol',
+          coordenadasGps: '-13.5178,-71.9775',
+          aforoMaximo: 450,
+          aforoActual: 130,
+          velocidadTransito: 1.40,
+        ),
         AtractivoTuristico(
           idAtractivo: 'atr_test',
           nombre: 'Test Sensor',
@@ -311,15 +361,21 @@ void main() {
           aforoMaximo: 100,
           aforoActual: 50,
           velocidadTransito: 0.8,
-        )
+        ),
       ];
 
-      final stream = servicio.emitirFlujoSensores(base, intervalo: const Duration(milliseconds: 50));
+      final stream = servicio.emitirFlujoSensores(
+        base,
+        intervalo: const Duration(milliseconds: 50),
+        hora: 14,
+      );
       final primeraEmision = await stream.first;
 
-      expect(primeraEmision.length, 1);
-      expect(primeraEmision[0].idAtractivo, 'atr_test');
-      expect(primeraEmision[0].aforoActual, greaterThanOrEqualTo(0));
+      expect(primeraEmision.length, 4);
+      expect(primeraEmision[0].obtenerEstadoAforo(), NivelAforo.saturado);
+      expect(primeraEmision[1].obtenerEstadoAforo(), NivelAforo.moderado);
+      expect(primeraEmision[2].obtenerEstadoAforo(), NivelAforo.optimo);
+      expect(primeraEmision[3].aforoActual, greaterThanOrEqualTo(0));
     });
   });
 

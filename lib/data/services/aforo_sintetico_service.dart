@@ -7,15 +7,35 @@ import '../../domain/models/circuito_alternativo.dart';
 
 /// Servicio de simulación y generación de aforo sintético peatonal.
 ///
-/// Modela curvas de afluencia horaria (horas punta y valle) y calcula
-/// la degradación de velocidad de marcha peatonal sin requerir llamadas de red.
+/// Modela curvas de afluencia horaria diferenciadas por perfil de zona
+/// (alta presión, media y desfogue) y calcula la degradación de velocidad
+/// de marcha peatonal sin requerir llamadas de red.
 class AforoSinteticoService {
   final Random _semillaAleatoria;
+
+  static const Set<String> _nodosAltaPresion = {
+    'hatun_rumiyoc',
+    'cuesta_san_blas',
+    'calle_triunfo',
+  };
+
+  static const Set<String> _nodosMediaPresion = {
+    'plaza_san_blas',
+    'calle_loreto',
+  };
+
+  static const Set<String> _nodosDesfogue = {
+    'calle_maruri',
+    'calle_choquechaka',
+    'siete_borreguitos',
+    'plazoleta_nazarenas',
+    'circuito_san_cristobal',
+  };
 
   AforoSinteticoService({Random? random})
       : _semillaAleatoria = random ?? Random();
 
-  /// Modela aforo según curva horaria determinada:
+  /// Modela aforo global según curva horaria determinada:
   /// - Horas punta (10:00 - 13:00): Saturación crítica (80% a 98%).
   /// - Tránsito moderado (08:00 - 09:59 y 14:00 - 17:00): 50% a 79%.
   /// - Hora valle: Tránsito óptimo (10% a 49%).
@@ -30,6 +50,63 @@ class AforoSinteticoService {
     } else {
       factor = 0.10 + (_semillaAleatoria.nextDouble() * 0.39);
     }
+    return (aforoMaximo * factor).round().clamp(0, aforoMaximo);
+  }
+
+  /// Modela aforo combinando la franja horaria con el perfil de congestión
+  /// de cada atractivo para evitar que todos los nodos compartan el mismo estado.
+  int generarAforoPorZona(
+      int aforoMaximo,
+      String idAtractivo, {
+        int? hora,
+      }) {
+    if (aforoMaximo <= 0) return 0;
+    final int h = hora ?? DateTime.now().hour;
+    final bool esPunta = h >= 10 && h <= 13;
+    final bool esModerada = (h >= 8 && h < 10) || (h > 13 && h <= 17);
+
+    double minFactor;
+    double maxFactor;
+
+    if (_nodosAltaPresion.contains(idAtractivo)) {
+      if (esPunta) {
+        minFactor = 0.84;
+        maxFactor = 0.97;
+      } else if (esModerada) {
+        minFactor = 0.81;
+        maxFactor = 0.92;
+      } else {
+        minFactor = 0.52;
+        maxFactor = 0.72;
+      }
+    } else if (_nodosMediaPresion.contains(idAtractivo)) {
+      if (esPunta) {
+        minFactor = 0.58;
+        maxFactor = 0.77;
+      } else if (esModerada) {
+        minFactor = 0.52;
+        maxFactor = 0.70;
+      } else {
+        minFactor = 0.28;
+        maxFactor = 0.47;
+      }
+    } else if (_nodosDesfogue.contains(idAtractivo)) {
+      if (esPunta) {
+        minFactor = 0.22;
+        maxFactor = 0.45;
+      } else if (esModerada) {
+        minFactor = 0.15;
+        maxFactor = 0.38;
+      } else {
+        minFactor = 0.10;
+        maxFactor = 0.26;
+      }
+    } else {
+      return generarAforoHorario(aforoMaximo, hora: h);
+    }
+
+    final double factor =
+        minFactor + (_semillaAleatoria.nextDouble() * (maxFactor - minFactor));
     return (aforoMaximo * factor).round().clamp(0, aforoMaximo);
   }
 
@@ -87,13 +164,20 @@ class AforoSinteticoService {
 
   /// Emite un flujo de telemetría de sensores periódicos para actualizar el estado reactivo.
   Stream<List<AtractivoTuristico>> emitirFlujoSensores(
-    List<AtractivoTuristico> atractivosBase, {
-    Duration intervalo = const Duration(seconds: 3),
-  }) {
+      List<AtractivoTuristico> atractivosBase, {
+        Duration intervalo = const Duration(seconds: 3),
+        int? hora,
+      }) {
     return Stream.periodic(intervalo, (_) {
       return atractivosBase.map((atractivo) {
-        final nuevoAforo = generarAforoHorario(atractivo.aforoMaximo);
-        final nuevoPorcentaje = atractivo.aforoMaximo > 0 ? (nuevoAforo / atractivo.aforoMaximo) * 100.0 : 0.0;
+        final nuevoAforo = generarAforoPorZona(
+          atractivo.aforoMaximo,
+          atractivo.idAtractivo,
+          hora: hora,
+        );
+        final nuevoPorcentaje = atractivo.aforoMaximo > 0
+            ? (nuevoAforo / atractivo.aforoMaximo) * 100.0
+            : 0.0;
         final nuevaVelocidad = calcularVelocidadFlujo(nuevoPorcentaje);
         return AtractivoTuristico(
           idAtractivo: atractivo.idAtractivo,
