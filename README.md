@@ -7,6 +7,7 @@
 [![Routing](https://img.shields.io/badge/Engine-OSRM_Foot-orange)](http://project-osrm.org/)
 [![Firebase](https://img.shields.io/badge/Auth-Firebase-FFCA28?logo=firebase)](https://firebase.google.com/)
 [![Supabase](https://img.shields.io/badge/DB-Supabase_REST-3ECF8E?logo=supabase)](https://supabase.com/)
+[![Gemini](https://img.shields.io/badge/AI-Gemini_3.5_Flash_Lite-4285F4?logo=googlegemini)](https://ai.google.dev/)
 [![Coverage](https://img.shields.io/badge/Coverage-%3E90%25-brightgreen)](test/)
 [![Platform](https://img.shields.io/badge/Platform-Android-green?logo=android)](android/)
 [![License](https://img.shields.io/badge/License-Academic-blue)]()
@@ -25,7 +26,7 @@ Proyecto desarrollado para la asignatura de **Desarrollo de Software II**, Escue
 
 **Docente:** Ing. Hans Harley Ccacyahuillca Bejar  
 **Semestre Académico:** 2026-II  
-**Ubicación:** Cusco, Perú  
+**Ubicación:** Cusco, Perú
 
 ---
 ## 📋 Planificación por Capas: Historias de Usuario (User Stories)
@@ -70,6 +71,16 @@ Proyecto desarrollado para la asignatura de **Desarrollo de Software II**, Escue
   - Editar el nombre reemplaza el perfil (**PUT → 200 OK**).
   - "Eliminar mi cuenta" pide confirmación, borra el perfil (**DELETE → 204 No Content**) y la cuenta de Firebase.
   - Cada usuario solo puede leer o modificar su propio perfil (políticas RLS en Supabase).
+
+### HU-05: Asistente Virtual Híbrido de Aforo y Turismo Seguro (Chatbot)
+- **Como:** Turista o ciudadano en el Centro Histórico de Cusco.
+- **Quiero:** Consultar en lenguaje natural el estado del aforo, rutas de desvío, lugares recomendados y números de emergencia, tanto con conexión a internet como sin ella.
+- **Para:** Recibir orientación inmediata y personalizada en español o inglés sin salir del mapa.
+- **Criterios de Aceptación:**
+  - Botón flotante circular (`heroTag: 'btn_chatbot'`) y panel modal (`ChatbotSheet`) con avatar personalizado (`assets/images/chatbot_avatar.jpeg`) en el botón principal, la cabecera y junto a cada respuesta del asistente.
+  - Integración con **Google Gemini API** (`gemini-3.5-flash-lite`) enviando el estado en vivo de los atractivos como instrucción de sistema.
+  - Respaldo automático local offline-first (`ChatbotService.responder`) cuando no hay clave de API, red o la petición excede el tiempo límite (12 s), cubriendo consultas sobre zonas saturadas, zonas libres, atractivos específicos, desvíos, saludos y emergencias.
+  - Chips de preguntas rápidas (`¿Qué está saturado?`, `Zonas libres`, `¿Por dónde me desvío?`, `Emergencias`) y botón **"Ver ruta alterna"** que abre `RutaAlternaScreen` cuando corresponde.
 ---
 
 ## 1. Definición del Problema
@@ -95,6 +106,7 @@ El sistema trasciende la guía turística pasiva para constituirse como una **he
 - **Ruteo Peatonal Dinámico con OSRM:** Al detectar un punto saturado, el motor calcula en tiempo real trayectorias sobre el callejero real de OpenStreetMap, evitando calles confinadas y guiando al turista por vías alternas despejadas.
 - **Simulación Dinámica de Aforo y Alertas de Proximidad:** `AforoSinteticoService` actualiza periódicamente los niveles de ocupación y velocidad de tránsito según la curva horaria; además, si el turista se acerca a menos de 120 m de un punto saturado, recibe un aviso con acceso directo al desvío recomendado.
 - **Navegación Asistida por Checkpoints:** Seguimiento de recorrido por paradas en `RutaAlternaScreen` con barra de progreso, avance por GPS o manual y aviso de llegada al destino.
+- **Asistente Virtual Híbrido (Chatbot IA + Offline-First):** `ChatbotSheet` integrado desde un botón flotante circular con avatar personalizado (`chatbot_avatar.jpeg`) en el mapa. Combina **Gemini API (`gemini-3.5-flash-lite`)** con contexto de aforo en vivo (respuestas breves en español o inglés) y un motor local sin conexión para consultas frecuentes, chips rápidos y acceso directo a rutas alternas.
 - **Asistencia Turística y Emergencias (POLTUR):** Acceso rápido desde el mapa a los teléfonos oficiales de ayuda en Cusco (POLTUR, Policía 105, SAMU 106, Bomberos 116 y Serenazgo) con copia en un toque.
 - **Soporte Bilingüe (ES / EN), Modo Sin Conexión y Recuperación de Clave:** Selector de idioma local Español/Inglés sin dependencias externas, aviso visual de modo offline cuando falla la red, y flujo de recuperación de contraseña vía Firebase Auth.
 - **Ficha Técnica de Mitigación:** Panel de ingeniería urbana que cuantifica la **reducción de presión lítica (-38%)**, Nivel de Servicio (**LOS Nivel A**), perfil topográfico (+38 m de desnivel) y checkpoints peatonales con patrullaje de la Policía de Turismo (POLTUR).
@@ -106,6 +118,10 @@ El sistema trasciende la guía turística pasiva para constituirse como una **he
 El proyecto implementa una arquitectura desacoplada por capas (*Clean Architecture*):
 
 ```text
+assets/
+├── data/                # Datos locales de soporte
+├── icon/                # Ícono de aplicación y splash screen (app_icon.png)
+└── images/              # Avatar personalizado del chatbot (chatbot_avatar.jpeg)
 lib/
 ├── core/                # Tema moderno (AppTheme), traducciones ES/EN (AppLocalizations)
 │                        # y contactos oficiales de emergencia (EmergenciaCusco)
@@ -114,12 +130,13 @@ lib/
 ├── data/                # Fuentes de datos, servicios cartográficos y repositorios
 │   ├── config/          # SupabaseConfig (URL del proyecto y publishable key)
 │   ├── services/        # OsrmRoutingService, NominatimService, AforoSinteticoService,
-│   │                    # AuthService (Firebase Auth + Google) y PerfilService (Supabase REST)
+│   │                    # AuthService (Firebase Auth + Google), PerfilService (Supabase REST)
+│   │                    # y ChatbotService (Gemini 3.5 Flash Lite + respaldo offline)
 │   └── datasources/     # AtractivosLocalesDatasource (nodos y desvíos de respaldo offline)
 └── presentation/        # Capa de presentación (Widgets reactivos Flutter)
-    ├── screens/         # LoginScreen, RegistroScreen, AforoScreen (mapa),
+    ├── screens/         # LoginScreen, RegistroScreen, AforoScreen (mapa + FAB chatbot),
     │                    # RutaAlternaScreen (ficha y progreso) y PerfilScreen (Mi perfil)
-    └── widgets/         # EmergenciasSheet (modal de líneas de ayuda POLTUR)
+    └── widgets/         # EmergenciasSheet (líneas POLTUR) y ChatbotSheet (asistente IA)
 supabase/
 └── migrations/          # Scripts SQL de la base de datos (tabla perfiles + RLS)
 ```
@@ -129,7 +146,8 @@ supabase/
 - **Repository Pattern:** Desacopla la interfaz de usuario de las fuentes de datos (archivos locales, APIs geoespaciales o servicios de streaming).
 - **Observer / Reactive Stream:** Utilizado para actualizar el estado de ocupación de los nodos sin necesidad de redibujar el mapa completo.
 - **Strategy (Ruteo Resiliente / Fallback):** `OsrmRoutingService` consulta el servidor peatonal OSRM en tiempo de ejecución; si la conexión celular falla o presenta alta latencia, conmuta de forma transparente a trayectorias precalculadas con waypoints georreferenciados offline.
-- **Singleton + Inyección de Dependencias:** `AuthService.instancia` es la instancia compartida por las pantallas; `AuthService`, `PerfilService` y las pantallas reciben sus dependencias (FirebaseAuth, GoogleSignIn, `http.Client`) por constructor, lo que permite sustituirlas por dobles de prueba.
+- **Fallback Híbrido (IA + Offline-First):** `ChatbotService` prioriza la respuesta de Gemini (`gemini-3.5-flash-lite`) con los datos en vivo de `AtractivoTuristico`; si la clave no está definida, falla la red, hay error HTTP o se supera el timeout (12 s), devuelve automáticamente la respuesta del motor local `responder`.
+- **Singleton + Inyección de Dependencias:** `AuthService.instancia` es la instancia compartida por las pantallas; `AuthService`, `PerfilService`, `ChatbotService` y las pantallas reciben sus dependencias (FirebaseAuth, GoogleSignIn, `http.Client`, `apiKey`) por constructor, lo que permite sustituirlas por dobles de prueba.
 - **Repository (REST):** `PerfilService` encapsula el acceso a la tabla `perfiles` de Supabase y traduce los códigos HTTP a excepciones de dominio (`PerfilException`).
 
 ---
@@ -139,6 +157,7 @@ supabase/
 - **`flutter_map` (`^6.1.0`):** Motor cartográfico embebido de alto rendimiento que renderiza teselas libres de OpenStreetMap sin costo por licencias privativas.
 - **OSRM (Open Source Routing Machine - Foot Profile):** Algoritmo de cálculo de rutas mínimas sobre grafos peatonales (shortest-path), respetando el trazado histórico de calles, esquinas y plazas.
 - **Nominatim API (OpenStreetMap):** Geocodificación directa con `viewbox` restringido a Cusco (`-72.01, -13.48, -71.93, -13.56`), permitiendo buscar calles, locales y referencias urbanas en tiempo real.
+- **Google Gemini API (`gemini-3.5-flash-lite`):** Integrada vía REST con el paquete `http` en `ChatbotService`. Envía `system_instruction` con ocupación, estado semafórico, velocidad de tránsito, desvíos y líneas de emergencia (POLTUR `(084) 249654`, Policía `105`, SAMU `106`, Bomberos `116`). Decodifica en UTF-8 (`utf8.decode(res.bodyBytes)`), filtra bloques internos `thought`, utiliza `maxOutputTokens: 1024` y registra logs `[Chatbot]` en consola ocultando la clave de API (`***`).
 - **Geolocator:** Integración de telemetría GPS para posicionamiento del usuario y autoenfoque de cámara.
 - **Firebase Auth + Google Sign-In:** Autenticación con correo/contraseña y con cuenta de Google; la sesión persiste en el dispositivo.
 - **Supabase (PostgreSQL + API REST):** Base de datos de perfiles consumida mediante HTTP con el paquete `http`. Supabase valida el ID token de Firebase (*Third-Party Auth*), y las políticas RLS restringen cada fila a su dueño.
@@ -209,9 +228,28 @@ class ResultadoBusqueda {
     + esExterno : Boolean
 }
 
+class MensajeChatbot {
+    + texto : String
+    + esUsuario : Boolean
+    + circuitoSugerido : CircuitoAlternativo
+    + origenNombre : String
+    + esModoOffline : Boolean
+}
+
+class ChatbotService {
+    - _apiKey : String
+    - _client : http.Client
+    + {static} preguntasRapidas : List<String>
+    + responderConIA(consulta : String, atractivos : List<AtractivoTuristico>) : Future<MensajeChatbot>
+    + responder(consulta : String, atractivos : List<AtractivoTuristico>) : MensajeChatbot
+}
+
 AtractivoTuristico "1" o-- "0..1" CircuitoAlternativo : mitiga_con
 AtractivoTuristico ..> NivelAforo : clasifica_en
 ResultadoBusqueda o-- "0..1" AtractivoTuristico : referencia
+ChatbotService ..> MensajeChatbot : retorna
+ChatbotService ..> AtractivoTuristico : consulta_aforo
+MensajeChatbot o-- "0..1" CircuitoAlternativo : sugiere
 @enduml
 ```
 
@@ -225,6 +263,7 @@ ResultadoBusqueda o-- "0..1" AtractivoTuristico : referencia
 | **HU-02** | Semáforo y filtrado de aforo | Visualización en tiempo real de nodos en verde, naranja o rojo. Chips superiores para filtrar: Todos, Solo Críticos y Zonas Libres. |
 | **HU-03** | Desvío dinámico en mapa | Al tocar un punto saturado, el sistema lista las rutas alternas disponibles. Al seleccionar una, OSRM traza la polilínea azul por calles peatonales y autoajusta el zoom (`fitCamera`) sin abandonar la vista del mapa. |
 | **HU-04** | Ficha de mitigación lítica | La vista de detalle expone el porcentaje de alivio patrimonial (-38%), Nivel de Servicio (LOS Nivel A), perfil de pendiente (+38 m) y los 4 checkpoints con monitoreo POLTUR. |
+| **HU-05** | Asistente virtual híbrido (Chatbot) | Desde el botón flotante con avatar personalizado se abre `ChatbotSheet`, que consulta Gemini `gemini-3.5-flash-lite` con datos de aforo en vivo y conmuta al motor local offline-first sin conexión, ofreciendo chips rápidos y redirección directa a `RutaAlternaScreen`. |
 
 ---
 
@@ -268,7 +307,7 @@ Configurado en `.github/workflows/ci.yml` para ejecutar automáticamente en cada
 Clonar el repositorio:
 
 ```bash
-git clone https://github.com/GamoLG/turismo_seguro_cusco.git
+git clone [https://github.com/GamoLG/turismo_seguro_cusco.git](https://github.com/GamoLG/turismo_seguro_cusco.git)
 cd turismo_seguro_cusco
 ```
 
@@ -302,13 +341,55 @@ La app ya incluye la URL y la *publishable key* en `lib/data/config/supabase_con
 2. En **Authentication → Third-Party Auth → Add provider → Firebase**, registrar el Project ID `turismo-seguro-cusco`.
 3. Para trabajar en equipo: Organization Settings → **Team** → invitar a los integrantes.
 
+### Configuración de Gemini API y Avatar del Chatbot (opcional para el modo IA)
+
+La clave de Gemini se inyecta en tiempo de compilación mediante `--dart-define=GEMINI_API_KEY` y no se almacena en el código fuente. Si se omite, el chatbot funciona automáticamente con su motor local offline-first.
+
+1. Confirmar que `pubspec.yaml` declare el directorio de imágenes:
+   ```yaml
+   flutter:
+     assets:
+       - assets/icon/
+       - assets/data/
+       - assets/images/
+   ```
+   y que el avatar exista en `assets/images/chatbot_avatar.jpeg`.
+2. Ejecutar con IA desde terminal:
+   ```bash
+   flutter run --dart-define=GEMINI_API_KEY=TU_CLAVE_API
+   ```
+3. Ejecutar con IA desde **Android Studio**:
+  - Abrir el selector de ejecución (`main.dart`) → **Edit Configurations...**
+  - En **Additional run args**, colocar en una sola línea (sin comillas ni espacios alrededor de `=`):
+    ```text
+    --dart-define=GEMINI_API_KEY=TU_CLAVE_API
+    ```
+  - Pulsar **OK**, detener la app (**Stop**) y volver a iniciarla con **Run** *(Hot Reload / Hot Restart normalmente no recargan valores de `--dart-define` ni assets nuevos)*.
+4. Compilar APK con soporte IA:
+   ```bash
+   flutter build apk --dart-define=GEMINI_API_KEY=TU_CLAVE_API
+   ```
+
+**Seguridad de la clave de API:**
+- Evitar subir la clave al repositorio o pegarla en logs, capturas o commits. Si queda expuesta, eliminarla y generar una nueva en **Google AI Studio**.
+- Antes de hacer commit se puede revisar el *stage* con:
+  ```bash
+  git diff --cached | grep -i "AQ\."
+  ```
+
+**Solución de problemas frecuentes del chatbot:**
+- `Improperly formatted define flag`: falta `GEMINI_API_KEY=` delante de la clave o hay espacios/comillas extra en **Additional run args**.
+- `[Chatbot] GEMINI_API_KEY está vacía`: verificar el argumento `--dart-define` y reiniciar con **Stop + Run**.
+- `Error HTTP 404` con modelos anteriores: confirmar que `_modelo` en `lib/data/services/chatbot_service.dart` sea `gemini-3.5-flash-lite`.
+- No se muestra el avatar: revisar que la ruta sea `assets/images/chatbot_avatar.jpeg`, ejecutar `flutter pub get` y reiniciar con **Stop + Run**.
+
 Ejecutar la suite de pruebas:
 
 ```bash
 flutter test
 ```
 
-Lanzar la aplicación en dispositivo o emulador:
+Lanzar la aplicación en dispositivo o emulador (modo offline-first para el chatbot si no se pasa la clave):
 
 ```bash
 flutter run
@@ -335,6 +416,7 @@ El proyecto cuenta con una batería de pruebas automatizadas que cubren la arqui
 - **Dobles de Prueba:** Firebase y Google se simulan con `firebase_auth_mocks`, `google_sign_in_mocks` y `mock_exceptions`; la API de Supabase con `MockClient` (paquete `http`) y un servidor falso en memoria (`test/helpers/supabase_falso.dart`).
 - **Análisis Estático:** `flutter analyze --no-fatal-infos` sin errores bloqueantes.
 - **Integración Continua (CI/CD):** Pipeline de GitHub Actions validado en verde (`qa_validation`).
+- **Extensibilidad de pruebas para el Chatbot:** `ChatbotService` admite inyección opcional de `http.Client` y `apiKey` para incorporar pruebas unitarias con respuestas simuladas (HTTP 200, filtrado de bloques `thought`, errores/timeouts y respaldo local offline). *(Las cifras 140/140 y 90.96% corresponden a la última corrida registrada antes de incorporar el módulo del chatbot).*
 
 ### Reproducción de Pruebas y Auditoría Local
 
@@ -346,7 +428,7 @@ flutter test --coverage
 2. Auditar el porcentaje total en PowerShell:
 ```
 $lines = Get-Content coverage/lcov.info; $lf = 0; $lh = 0
-foreach ($l in $lines) {
+foreach ($l in$lines) {
     if ($l -match "^LF:(\d+)") { $lf += [int]$matches[1] }
     if ($l -match "^LH:(\d+)") { $lh += [int]$matches[1] }
 }
