@@ -1355,12 +1355,25 @@ class _AforoScreenState extends State<AforoScreen> {
                 heroTag: 'btn_chatbot',
                 backgroundColor: const Color(0xFF0F172A),
                 foregroundColor: Colors.white,
+                elevation: 6,
+                shape: const CircleBorder(
+                  side: BorderSide(color: Colors.white, width: 1.5),
+                ),
+                clipBehavior: Clip.antiAlias,
                 tooltip: 'Asistente Peatonal',
                 onPressed: () => ChatbotSheet.mostrar(
                   context,
                   atractivos: _atractivos,
                 ),
-                child: const Icon(Icons.smart_toy, size: 28),
+                child: SizedBox.expand(
+                  child: Image.asset(
+                    'assets/images/chatbot_avatar.jpeg',
+                    fit: BoxFit.cover,
+                    alignment: Alignment.center,
+                    errorBuilder: (_, _, _) =>
+                    const Icon(Icons.smart_toy, size: 28),
+                  ),
+                ),
               ),
             ],
           ),
