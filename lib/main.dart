@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'core/l10n/app_localizations.dart';
+import 'core/theme/app_theme.dart';
 import 'data/services/auth_service.dart';
 import 'presentation/screens/aforo_screen.dart';
 import 'presentation/screens/login_screen.dart';
@@ -30,14 +32,16 @@ class TurismoSeguroApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Turismo Seguro Cusco',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.indigo),
-        useMaterial3: true,
-      ),
-      home: sesionIniciada ? const AforoScreen() : const LoginScreen(),
+    return ValueListenableBuilder<Locale>(
+      valueListenable: IdiomaController.localeActual,
+      builder: (context, locale, _) {
+        return MaterialApp(
+          title: 'Turismo Seguro Cusco',
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.temaClaro,
+          home: sesionIniciada ? const AforoScreen() : const LoginScreen(),
+        );
+      },
     );
   }
 }

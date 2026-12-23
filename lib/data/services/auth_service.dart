@@ -168,6 +168,22 @@ class AuthService {
     }
   }
 
+  /// Envía un correo de restablecimiento de contraseña vía Firebase Auth.
+  Future<void> enviarRecuperacionContrasena(String email) async {
+    final correo = email.trim();
+    if (correo.isEmpty || !correo.contains('@')) {
+      throw AuthException(
+        'El correo electrónico no es válido.',
+        codigo: 'invalid-email',
+      );
+    }
+    try {
+      await _auth.sendPasswordResetEmail(email: correo);
+    } on FirebaseAuthException catch (e) {
+      throw _traducirError(e, 'No se pudo enviar el correo de recuperación.');
+    }
+  }
+
   /// Actualiza el nombre visible del usuario en Firebase Auth.
   Future<void> actualizarNombre(String nombreCompleto) async {
     final user = _auth.currentUser;

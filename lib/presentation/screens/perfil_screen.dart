@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/theme/app_theme.dart';
 import '../../data/services/auth_service.dart';
 import '../../data/services/perfil_service.dart';
 import '../../domain/models/usuario_model.dart';
@@ -172,9 +173,10 @@ class _PerfilScreenState extends State<PerfilScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: AppTheme.fondoClaro,
       appBar: AppBar(
         title: const Text('Mi perfil'),
-        backgroundColor: Colors.indigo,
+        backgroundColor: AppTheme.colorPrimario,
         foregroundColor: Colors.white,
       ),
       body: SafeArea(child: _construirContenido()),
@@ -217,11 +219,11 @@ class _PerfilScreenState extends State<PerfilScreen> {
       children: [
         Center(
           child: CircleAvatar(
-            radius: 40,
-            backgroundColor: Colors.indigo.shade100,
+            radius: 42,
+            backgroundColor: AppTheme.colorPrimario,
             child: Text(
               _inicial(perfil.nombreCompleto),
-              style: TextStyle(fontSize: 32, fontWeight: FontWeight.bold, color: Colors.indigo.shade800),
+              style: const TextStyle(fontSize: 32, fontWeight: FontWeight.bold, color: Colors.white),
             ),
           ),
         ),

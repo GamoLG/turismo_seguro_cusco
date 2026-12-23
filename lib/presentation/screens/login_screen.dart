@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../../core/l10n/app_localizations.dart';
+import '../../core/theme/app_theme.dart';
 import 'aforo_screen.dart';
 import 'registro_screen.dart';
 import 'package:turismo_inteligente_cusco_app/data/services/auth_service.dart';
@@ -103,13 +105,38 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
+  Future<void> _abrirRecuperarContrasena() async {
+    final l10n = AppLocalizations.of(context);
+    final correo = await showDialog<String>(
+      context: context,
+      builder: (context) => _DialogoRecuperarContrasena(
+        correoInicial: _emailController.text.trim(),
+      ),
+    );
+    if (correo == null || correo.isEmpty) return;
+
+    try {
+      await AuthService.instancia.enviarRecuperacionContrasena(correo);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.enlaceEnviado),
+          backgroundColor: Colors.green.shade700,
+        ),
+      );
+    } on AuthException catch (e) {
+      _mostrarError(e.mensaje);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: AppTheme.fondoClaro,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24.0),
+            padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
             child: Form(
               key: _formKey,
               child: Column(
@@ -117,28 +144,46 @@ class _LoginScreenState extends State<LoginScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Center(
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(16),
-                      child: Image.asset(
-                        'assets/icon/app_icon.png',
-                        width: 76,
-                        height: 76,
-                        fit: BoxFit.cover,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(20),
+                        boxShadow: [
+                          BoxShadow(
+                            color: AppTheme.colorPrimario.withValues(alpha: 0.16),
+                            blurRadius: 16,
+                            offset: const Offset(0, 6),
+                          ),
+                        ],
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(20),
+                        child: Image.asset(
+                          'assets/icon/app_icon.png',
+                          width: 74,
+                          height: 74,
+                          fit: BoxFit.cover,
+                        ),
                       ),
                     ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 14),
                   const Text(
                     'Turismo Seguro Cusco',
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold),
+                    style: TextStyle(
+                      fontSize: 25,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.textoPrincipal,
+                      letterSpacing: -0.4,
+                    ),
                   ),
+                  const SizedBox(height: 2),
                   const Text(
                     'Monitoreo y Desvío Peatonal Inteligente',
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.grey),
+                    style: TextStyle(color: AppTheme.textoSecundario, fontSize: 13.5),
                   ),
-                  const SizedBox(height: 32),
+                  const SizedBox(height: 20),
                   TextFormField(
                     controller: _emailController,
                     keyboardType: TextInputType.emailAddress,
@@ -177,12 +222,28 @@ class _LoginScreenState extends State<LoginScreen> {
                       return null;
                     },
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 4),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      onPressed: _ocupado ? null : _abrirRecuperarContrasena,
+                      child: Text(AppLocalizations.of(context).olvideContrasena),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
                   ElevatedButton(
                     style: ElevatedButton.styleFrom(
                       padding: const EdgeInsets.symmetric(vertical: 14),
-                      backgroundColor: Colors.indigo,
+                      backgroundColor: AppTheme.colorPrimario,
                       foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                     ),
                     onPressed: _ocupado ? null : _iniciarSesion,
                     child: _cargandoCorreo
@@ -262,7 +323,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     children: [
                       const Text(
                         '¿No tienes cuenta?',
-                        style: TextStyle(color: Colors.black87),
+                        style: TextStyle(color: AppTheme.textoSecundario),
                       ),
                       TextButton(
                         onPressed: () {
@@ -273,7 +334,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         },
                         child: const Text(
                           'Regístrate',
-                          style: TextStyle(fontWeight: FontWeight.bold, color: Colors.indigo),
+                          style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.colorAcento),
                         ),
                       ),
                     ],
@@ -284,6 +345,61 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _DialogoRecuperarContrasena extends StatefulWidget {
+  final String correoInicial;
+
+  const _DialogoRecuperarContrasena({required this.correoInicial});
+
+  @override
+  State<_DialogoRecuperarContrasena> createState() =>
+      _DialogoRecuperarContrasenaState();
+}
+
+class _DialogoRecuperarContrasenaState
+    extends State<_DialogoRecuperarContrasena> {
+  late final TextEditingController _controller =
+      TextEditingController(text: widget.correoInicial);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    return AlertDialog(
+      title: Text(l10n.recuperarContrasenaTitulo),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(l10n.recuperarContrasenaDesc, style: const TextStyle(fontSize: 13)),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _controller,
+            keyboardType: TextInputType.emailAddress,
+            decoration: const InputDecoration(
+              labelText: 'Correo Electrónico',
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(l10n.cancelar),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _controller.text.trim()),
+          child: Text(l10n.enviarEnlace),
+        ),
+      ],
     );
   }
 }

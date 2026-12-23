@@ -93,6 +93,10 @@ El sistema trasciende la guía turística pasiva para constituirse como una **he
   - **Moderado (Naranja):** Tránsito denso sin bloqueo de vía (50% a 79% de ocupación).
   - **Saturado (Rojo):** Umbral crítico superado (>= 80% de ocupación), disparando el protocolo de desvío.
 - **Ruteo Peatonal Dinámico con OSRM:** Al detectar un punto saturado, el motor calcula en tiempo real trayectorias sobre el callejero real de OpenStreetMap, evitando calles confinadas y guiando al turista por vías alternas despejadas.
+- **Simulación Dinámica de Aforo y Alertas de Proximidad:** `AforoSinteticoService` actualiza periódicamente los niveles de ocupación y velocidad de tránsito según la curva horaria; además, si el turista se acerca a menos de 120 m de un punto saturado, recibe un aviso con acceso directo al desvío recomendado.
+- **Navegación Asistida por Checkpoints:** Seguimiento de recorrido por paradas en `RutaAlternaScreen` con barra de progreso, avance por GPS o manual y aviso de llegada al destino.
+- **Asistencia Turística y Emergencias (POLTUR):** Acceso rápido desde el mapa a los teléfonos oficiales de ayuda en Cusco (POLTUR, Policía 105, SAMU 106, Bomberos 116 y Serenazgo) con copia en un toque.
+- **Soporte Bilingüe (ES / EN), Modo Sin Conexión y Recuperación de Clave:** Selector de idioma local Español/Inglés sin dependencias externas, aviso visual de modo offline cuando falla la red, y flujo de recuperación de contraseña vía Firebase Auth.
 - **Ficha Técnica de Mitigación:** Panel de ingeniería urbana que cuantifica la **reducción de presión lítica (-38%)**, Nivel de Servicio (**LOS Nivel A**), perfil topográfico (+38 m de desnivel) y checkpoints peatonales con patrullaje de la Policía de Turismo (POLTUR).
 
 ---
@@ -103,18 +107,19 @@ El proyecto implementa una arquitectura desacoplada por capas (*Clean Architectu
 
 ```text
 lib/
-├── core/                # Estilos, temas visuales y constantes globales
+├── core/                # Tema moderno (AppTheme), traducciones ES/EN (AppLocalizations)
+│                        # y contactos oficiales de emergencia (EmergenciaCusco)
 ├── domain/              # Lógica de negocio pura (POO sin dependencias externas)
-│   └── models/          # AtractivoTuristico, CircuitoAlternativo, Usuario, NivelAforo
+│   └── models/          # AtractivoTuristico, CircuitoAlternativo, UsuarioModel, NivelAforo, RutaPeatonal
 ├── data/                # Fuentes de datos, servicios cartográficos y repositorios
 │   ├── config/          # SupabaseConfig (URL del proyecto y publishable key)
-│   ├── services/        # OsrmRoutingService, AforoSinteticoService,
+│   ├── services/        # OsrmRoutingService, NominatimService, AforoSinteticoService,
 │   │                    # AuthService (Firebase Auth + Google) y PerfilService (Supabase REST)
-│   ├── datasources/     # Manejo de datasets locales offline y caché de puntos
-│   └── repositories/    # Abstracciones e implementaciones de acceso a datos
+│   └── datasources/     # AtractivosLocalesDatasource (nodos y desvíos de respaldo offline)
 └── presentation/        # Capa de presentación (Widgets reactivos Flutter)
-    └── screens/         # LoginScreen, RegistroScreen, AforoScreen (mapa),
-                         # RutaAlternaScreen (ficha técnica) y PerfilScreen (Mi perfil)
+    ├── screens/         # LoginScreen, RegistroScreen, AforoScreen (mapa),
+    │                    # RutaAlternaScreen (ficha y progreso) y PerfilScreen (Mi perfil)
+    └── widgets/         # EmergenciasSheet (modal de líneas de ayuda POLTUR)
 supabase/
 └── migrations/          # Scripts SQL de la base de datos (tabla perfiles + RLS)
 ```
@@ -131,7 +136,7 @@ supabase/
 
 ## 4. Componentes y Servicios Tecnológicos
 
-- **`flutter_map` (v7.x):** Motor cartográfico embebido de alto rendimiento que renderiza teselas libres de OpenStreetMap sin costo por licencias privativas.
+- **`flutter_map` (`^6.1.0`):** Motor cartográfico embebido de alto rendimiento que renderiza teselas libres de OpenStreetMap sin costo por licencias privativas.
 - **OSRM (Open Source Routing Machine - Foot Profile):** Algoritmo de cálculo de rutas mínimas sobre grafos peatonales (shortest-path), respetando el trazado histórico de calles, esquinas y plazas.
 - **Nominatim API (OpenStreetMap):** Geocodificación directa con `viewbox` restringido a Cusco (`-72.01, -13.48, -71.93, -13.56`), permitiendo buscar calles, locales y referencias urbanas en tiempo real.
 - **Geolocator:** Integración de telemetría GPS para posicionamiento del usuario y autoenfoque de cámara.
@@ -325,8 +330,8 @@ Cusco — Perú — 2026
 El proyecto cuenta con una batería de pruebas automatizadas que cubren la arquitectura de software: capa de dominio, servicios de enrutamiento y componentes de interfaz reactiva.
 
 ### Métricas de Calidad
-- **Batería de Pruebas:** 129/129 pruebas unitarias y de widgets ejecutadas exitosamente (100% pass rate).
-- **Cobertura de Código (Line Coverage):** **93.29%** (Superando el umbral mínimo exigido del 90.00%).
+- **Batería de Pruebas:** 140/140 pruebas unitarias y de widgets ejecutadas exitosamente (100% pass rate).
+- **Cobertura de Código (Line Coverage):** **90.96%** (Superando el umbral mínimo exigido del 90.00%).
 - **Dobles de Prueba:** Firebase y Google se simulan con `firebase_auth_mocks`, `google_sign_in_mocks` y `mock_exceptions`; la API de Supabase con `MockClient` (paquete `http`) y un servidor falso en memoria (`test/helpers/supabase_falso.dart`).
 - **Análisis Estático:** `flutter analyze --no-fatal-infos` sin errores bloqueantes.
 - **Integración Continua (CI/CD):** Pipeline de GitHub Actions validado en verde (`qa_validation`).

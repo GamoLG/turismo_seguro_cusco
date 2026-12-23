@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/theme/app_theme.dart';
 import '../../data/services/auth_service.dart';
 import '../../data/services/perfil_service.dart';
 import 'aforo_screen.dart';
@@ -144,9 +145,10 @@ class _RegistroScreenState extends State<RegistroScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: AppTheme.fondoClaro,
       appBar: AppBar(
         title: const Text('Registro de Usuario'),
-        backgroundColor: Colors.indigo,
+        backgroundColor: AppTheme.colorPrimario,
         foregroundColor: Colors.white,
       ),
       body: SafeArea(
@@ -161,7 +163,7 @@ class _RegistroScreenState extends State<RegistroScreen> {
                 children: [
                   Center(
                     child: ClipRRect(
-                      borderRadius: BorderRadius.circular(16),
+                      borderRadius: BorderRadius.circular(18),
                       child: Image.asset(
                         'assets/icon/app_icon.png',
                         width: 72,
@@ -174,13 +176,18 @@ class _RegistroScreenState extends State<RegistroScreen> {
                   const Text(
                     'Crear Nueva Cuenta',
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.textoPrincipal,
+                      letterSpacing: -0.3,
+                    ),
                   ),
                   const SizedBox(height: 4),
                   const Text(
                     'Regístrate para planificar tus rutas peatonales seguras en Cusco',
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.grey, fontSize: 13),
+                    style: TextStyle(color: AppTheme.textoSecundario, fontSize: 13),
                   ),
                   const SizedBox(height: 28),
 
