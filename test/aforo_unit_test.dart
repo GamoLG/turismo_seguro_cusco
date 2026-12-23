@@ -330,33 +330,6 @@ void main() {
       expect(excepcion.codigo, 'ERROR_TEST');
       expect(excepcion.toString(), 'Mensaje de prueba');
     });
-
-    test('AuthService es un Singleton y reporta backend desconectado por diseño de seguridad', () {
-      final inst1 = AuthService.instancia;
-      final inst2 = AuthService.instancia;
-      expect(identical(inst1, inst2), isTrue);
-      expect(inst1.tieneBackendConectado, isFalse);
-    });
-
-    test('registrarUsuario rechaza simulación ficticia y arroja AuthException controlada', () async {
-      expect(
-        () async => await AuthService.instancia.registrarUsuario(
-          nombreCompleto: 'Diego Shaid',
-          email: 'diego@unsaac.edu.pe',
-          password: 'passwordSeguro123',
-        ),
-        throwsA(isA<AuthException>().having((e) => e.codigo, 'codigo', 'BACKEND_NO_CONECTADO')),
-      );
-    });
-
-    test('iniciarSesion completa su ciclo asíncrono sin lanzar excepciones no controladas', () async {
-      await expectLater(
-        AuthService.instancia.iniciarSesion(
-          email: 'usuario@turismocusco.pe',
-          password: 'claveValida',
-        ),
-        completes,
-      );
-    });
+    // Las pruebas del flujo real con Firebase/Google están en auth_service_test.dart.
   });
 }

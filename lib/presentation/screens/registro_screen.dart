@@ -1,8 +1,14 @@
 import 'package:flutter/material.dart';
+import '../../core/theme/app_theme.dart';
 import '../../data/services/auth_service.dart';
+import '../../data/services/perfil_service.dart';
+import 'aforo_screen.dart';
 
 class RegistroScreen extends StatefulWidget {
-  const RegistroScreen({super.key});
+  /// Servicio de perfiles inyectable (útil en pruebas). Por defecto usa Supabase.
+  final PerfilService? perfilService;
+
+  const RegistroScreen({super.key, this.perfilService});
 
   @override
   State<RegistroScreen> createState() => _RegistroScreenState();
@@ -18,6 +24,7 @@ class _RegistroScreenState extends State<RegistroScreen> {
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
   bool _cargando = false;
+  late final PerfilService _perfilService = widget.perfilService ?? PerfilService();
 
   @override
   void dispose() {
@@ -36,20 +43,32 @@ class _RegistroScreenState extends State<RegistroScreen> {
     });
 
     try {
-      await AuthService.instancia.registrarUsuario(
+      final usuario = await AuthService.instancia.registrarUsuario(
         nombreCompleto: _nombreController.text.trim(),
         email: _emailController.text.trim(),
         password: _passwordController.text,
       );
 
+      // La cuenta nueva ya tiene sesión: se crea su perfil en Supabase (POST).
+      final perfil = await _perfilService.sincronizarSinFallar(
+        usuario,
+        obtenerToken: AuthService.instancia.obtenerTokenId,
+      );
+
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Cuenta creada exitosamente.'),
-          backgroundColor: Colors.green,
+        SnackBar(
+          content: Text(perfil != null
+              ? 'Cuenta creada exitosamente. ¡Bienvenido, ${usuario.nombreCompleto}!'
+              : 'Cuenta creada exitosamente. No se pudo sincronizar tu perfil.'),
+          backgroundColor: perfil != null ? Colors.green : Colors.orange.shade800,
         ),
       );
-      Navigator.pop(context);
+      Navigator.pushAndRemoveUntil(
+        context,
+        MaterialPageRoute(builder: (context) => const AforoScreen()),
+        (route) => false,
+      );
     } on AuthException catch (e) {
       if (!mounted) return;
       _mostrarDialogoEstadoBackend(e.mensaje);
@@ -126,9 +145,10 @@ class _RegistroScreenState extends State<RegistroScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: AppTheme.fondoClaro,
       appBar: AppBar(
         title: const Text('Registro de Usuario'),
-        backgroundColor: Colors.indigo,
+        backgroundColor: AppTheme.colorPrimario,
         foregroundColor: Colors.white,
       ),
       body: SafeArea(
@@ -143,7 +163,7 @@ class _RegistroScreenState extends State<RegistroScreen> {
                 children: [
                   Center(
                     child: ClipRRect(
-                      borderRadius: BorderRadius.circular(16),
+                      borderRadius: BorderRadius.circular(18),
                       child: Image.asset(
                         'assets/icon/app_icon.png',
                         width: 72,
@@ -156,13 +176,18 @@ class _RegistroScreenState extends State<RegistroScreen> {
                   const Text(
                     'Crear Nueva Cuenta',
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.textoPrincipal,
+                      letterSpacing: -0.3,
+                    ),
                   ),
                   const SizedBox(height: 4),
                   const Text(
                     'Regístrate para planificar tus rutas peatonales seguras en Cusco',
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.grey, fontSize: 13),
+                    style: TextStyle(color: AppTheme.textoSecundario, fontSize: 13),
                   ),
                   const SizedBox(height: 28),
 

@@ -1,4 +1,8 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
+import '../../core/l10n/app_localizations.dart';
+import '../../core/theme/app_theme.dart';
 import '../../domain/models/circuito_alternativo.dart';
 
 class RutaAlternaScreen extends StatefulWidget {
@@ -17,11 +21,33 @@ class RutaAlternaScreen extends StatefulWidget {
 
 class _RutaAlternaScreenState extends State<RutaAlternaScreen> {
   bool _enNavegacion = false;
+  int _checkpointActual = 0;
+  double _distanciaRecorridaM = 0;
+  Position? _ultimaPosicion;
+  StreamSubscription<Position>? _gpsSub;
+
+  @override
+  void dispose() {
+    _gpsSub?.cancel();
+    super.dispose();
+  }
 
   void _alternarNavegacion() {
     setState(() {
       _enNavegacion = !_enNavegacion;
+      if (_enNavegacion) {
+        _checkpointActual = 0;
+        _distanciaRecorridaM = 0;
+        _ultimaPosicion = null;
+      }
     });
+
+    if (_enNavegacion) {
+      _iniciarSeguimientoGps();
+    } else {
+      _gpsSub?.cancel();
+      _gpsSub = null;
+    }
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -35,16 +61,87 @@ class _RutaAlternaScreenState extends State<RutaAlternaScreen> {
     );
   }
 
+  Future<void> _iniciarSeguimientoGps() async {
+    try {
+      final permiso = await Geolocator.checkPermission();
+      if (permiso == LocationPermission.denied ||
+          permiso == LocationPermission.deniedForever) {
+        return;
+      }
+      _gpsSub?.cancel();
+      _gpsSub = Geolocator.getPositionStream(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          distanceFilter: 15,
+        ),
+      ).listen(
+        (pos) {
+          if (!mounted || !_enNavegacion) return;
+          if (_ultimaPosicion != null) {
+            final delta = Geolocator.distanceBetween(
+              _ultimaPosicion!.latitude,
+              _ultimaPosicion!.longitude,
+              pos.latitude,
+              pos.longitude,
+            );
+            setState(() {
+              _distanciaRecorridaM += delta;
+              _ultimaPosicion = pos;
+              _actualizarCheckpointPorDistancia();
+            });
+          } else {
+            setState(() => _ultimaPosicion = pos);
+          }
+        },
+        onError: (_) {},
+      );
+    } catch (_) {
+      // En entornos sin GPS activo o pruebas, la navegación sigue operativa manualmente.
+    }
+  }
+
+  void _actualizarCheckpointPorDistancia() {
+    final total = widget.circuito.checkpoints.length;
+    if (total <= 1) return;
+    final distanciaTotalM = widget.circuito.distanciaKm * 1000;
+    if (distanciaTotalM <= 0) return;
+    final proporcion = (_distanciaRecorridaM / distanciaTotalM).clamp(0.0, 1.0);
+    final nuevoIndice = (proporcion * (total - 1)).floor();
+    if (nuevoIndice > _checkpointActual) {
+      _checkpointActual = nuevoIndice;
+    }
+  }
+
+  void _avanzarCheckpoint() {
+    final total = widget.circuito.checkpoints.length;
+    if (total == 0) return;
+    setState(() {
+      if (_checkpointActual < total - 1) {
+        _checkpointActual++;
+      }
+    });
+    if (_checkpointActual == total - 1) {
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(AppLocalizations.of(context).destinoAlcanzado),
+            backgroundColor: const Color(0xFF2E7D32),
+          ),
+        );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final circuito = widget.circuito;
     final perfil = circuito.perfilTopografico;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: AppTheme.fondoClaro,
       appBar: AppBar(
         title: const Text('Desvío Recomendado'),
-        backgroundColor: Colors.indigo,
+        backgroundColor: AppTheme.colorPrimario,
         foregroundColor: Colors.white,
         elevation: 0,
       ),
@@ -57,18 +154,19 @@ class _RutaAlternaScreenState extends State<RutaAlternaScreen> {
               circuito.nombreCircuito,
               style: const TextStyle(
                 fontSize: 20,
-                fontWeight: FontWeight.bold,
-                color: Color(0xFF1E293B),
+                fontWeight: FontWeight.w800,
+                color: AppTheme.textoPrincipal,
                 height: 1.25,
+                letterSpacing: -0.3,
               ),
             ),
             const SizedBox(height: 6),
             Text(
               circuito.descripcionCultural,
-              style: TextStyle(
-                color: Colors.blueGrey.shade600,
-                fontSize: 13,
-                height: 1.35,
+              style: const TextStyle(
+                color: AppTheme.textoSecundario,
+                fontSize: 13.5,
+                height: 1.4,
               ),
             ),
             const SizedBox(height: 18),
@@ -157,9 +255,22 @@ class _RutaAlternaScreenState extends State<RutaAlternaScreen> {
               ),
             ),
 
+            if (_enNavegacion && circuito.checkpoints.isNotEmpty) ...[
+              const SizedBox(height: 18),
+              _PanelProgresoNavegacion(
+                checkpoints: circuito.checkpoints,
+                indiceActual: _checkpointActual,
+                distanciaRecorridaM: _distanciaRecorridaM,
+                onAvanzar: _avanzarCheckpoint,
+              ),
+            ],
+
             if (circuito.checkpoints.isNotEmpty) ...[
               const SizedBox(height: 18),
-              _ItinerarioDesplegable(checkpoints: circuito.checkpoints),
+              _ItinerarioDesplegable(
+                checkpoints: circuito.checkpoints,
+                indiceActual: _enNavegacion ? _checkpointActual : -1,
+              ),
             ],
           ],
         ),
@@ -170,10 +281,10 @@ class _RutaAlternaScreenState extends State<RutaAlternaScreen> {
           height: 48,
           child: ElevatedButton.icon(
             style: ElevatedButton.styleFrom(
-              backgroundColor: _enNavegacion ? const Color(0xFFC62828) : Colors.indigo,
+              backgroundColor: _enNavegacion ? AppTheme.colorSaturado : AppTheme.colorPrimario,
               foregroundColor: Colors.white,
               elevation: 0,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             ),
             onPressed: _alternarNavegacion,
             icon: Icon(
@@ -242,8 +353,12 @@ class _MetricaCard extends StatelessWidget {
 
 class _ItinerarioDesplegable extends StatelessWidget {
   final List<CheckpointPeatonal> checkpoints;
+  final int indiceActual;
 
-  const _ItinerarioDesplegable({required this.checkpoints});
+  const _ItinerarioDesplegable({
+    required this.checkpoints,
+    this.indiceActual = -1,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -284,6 +399,7 @@ class _ItinerarioDesplegable extends StatelessWidget {
                 nombre: checkpoints[i].nombre,
                 detalle: checkpoints[i].detalle,
                 esUltimo: i == checkpoints.length - 1,
+                completado: indiceActual >= 0 && i <= indiceActual,
               ),
           ],
         ),
@@ -296,6 +412,7 @@ class _ItinerarioDesplegable extends StatelessWidget {
     required String nombre,
     required String detalle,
     required bool esUltimo,
+    bool completado = false,
   }) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -306,18 +423,22 @@ class _ItinerarioDesplegable extends StatelessWidget {
               width: 20,
               height: 20,
               decoration: BoxDecoration(
-                color: esUltimo ? const Color(0xFF2E7D32) : Colors.indigo,
+                color: (completado || esUltimo)
+                    ? const Color(0xFF2E7D32)
+                    : Colors.indigo,
                 shape: BoxShape.circle,
               ),
               alignment: Alignment.center,
-              child: Text(
-                numero,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
+              child: completado
+                  ? const Icon(Icons.check, color: Colors.white, size: 12)
+                  : Text(
+                      numero,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
             ),
             if (!esUltimo)
               Container(width: 2, height: 30, color: Colors.indigo.shade100),
@@ -348,6 +469,97 @@ class _ItinerarioDesplegable extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _PanelProgresoNavegacion extends StatelessWidget {
+  final List<CheckpointPeatonal> checkpoints;
+  final int indiceActual;
+  final double distanciaRecorridaM;
+  final VoidCallback onAvanzar;
+
+  const _PanelProgresoNavegacion({
+    required this.checkpoints,
+    required this.indiceActual,
+    required this.distanciaRecorridaM,
+    required this.onAvanzar,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final actual = checkpoints[indiceActual];
+    final progreso = (indiceActual + 1) / checkpoints.length;
+    final esFinal = indiceActual >= checkpoints.length - 1;
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.indigo.shade50,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.indigo.shade100),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.my_location, size: 16, color: Colors.indigo),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '${l10n.progresoCheckpoints} (${indiceActual + 1}/${checkpoints.length})',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                    color: Colors.indigo,
+                  ),
+                ),
+              ),
+              if (distanciaRecorridaM > 0)
+                Text(
+                  '${distanciaRecorridaM.round()} m',
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.indigo,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: progreso,
+              minHeight: 6,
+              backgroundColor: Colors.indigo.shade100,
+              valueColor: const AlwaysStoppedAnimation<Color>(Colors.indigo),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            actual.nombre,
+            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5),
+          ),
+          Text(
+            actual.detalle,
+            style: TextStyle(fontSize: 11.5, color: Colors.blueGrey.shade700),
+          ),
+          if (!esFinal) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: onAvanzar,
+                icon: const Icon(Icons.check_circle_outline, size: 16),
+                label: const Text('Siguiente parada', style: TextStyle(fontSize: 12)),
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

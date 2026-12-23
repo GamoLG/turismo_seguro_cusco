@@ -1,16 +1,23 @@
 import 'dart:async';
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
+import '../../core/l10n/app_localizations.dart';
+import '../../core/theme/app_theme.dart';
+import '../../data/datasources/atractivos_locales_datasource.dart';
+import '../../data/services/aforo_sintetico_service.dart';
+import '../../data/services/nominatim_service.dart';
 import '../../domain/models/atractivo_turistico.dart';
-import '../../domain/models/circuito_alternativo.dart';
 import '../../domain/models/nivel_aforo.dart';
+import '../../domain/models/ruta_peatonal.dart';
+import '../widgets/emergencias_sheet.dart';
 import 'ruta_alterna_screen.dart';
 import '../../data/services/osrm_routing_service.dart';
 import 'login_screen.dart';
+import '../../data/services/auth_service.dart';
+import 'perfil_screen.dart';
 
 enum FiltroAforo { todos, soloCriticos, zonasLibres }
 
@@ -32,7 +39,17 @@ class ResultadoBusqueda {
 }
 
 class AforoScreen extends StatefulWidget {
-  const AforoScreen({super.key});
+  /// Cliente HTTP para el motor de rutas OSRM y Nominatim (inyectable en pruebas).
+  final http.Client? clienteRutas;
+
+  /// Activa la simulación periódica de aforo en vivo mediante [AforoSinteticoService].
+  final bool habilitarFlujoEnVivo;
+
+  const AforoScreen({
+    super.key,
+    this.clienteRutas,
+    this.habilitarFlujoEnVivo = true,
+  });
 
   @override
   State<AforoScreen> createState() => _AforoScreenState();
@@ -48,283 +65,268 @@ class _AforoScreenState extends State<AforoScreen> {
   String? _circuitoSeleccionadoId;
   List<LatLng> _puntosRutaActiva = [];
   bool _cargandoRuta = false;
+
+  /// Ruta a pie desde la ubicación GPS del usuario hasta el lugar seleccionado.
+  RutaPeatonal? _rutaDesdeUbicacion;
+  bool _calculandoRutaDesdeUbicacion = false;
+
+  /// Distancia máxima (km) para ofrecer una ruta a pie dentro de Cusco.
+  static const double _distanciaMaximaKm = 30;
+  static const double _radioAlertaProximidadM = 120;
   FiltroAforo _filtroActual = FiltroAforo.todos;
 
-  final List<AtractivoTuristico> _atractivos = [
-    AtractivoTuristico(
-      idAtractivo: 'hatun_rumiyoc',
-      nombre: 'Calle Hatun Rumiyoc (Piedra 12 Ángulos)',
-      tramo: 'Calle Hatun Rumiyoc (Triunfo - San Blas)',
-      coordenadasGps: '-13.5159,-71.9772',
-      aforoMaximo: 200,
-      aforoActual: 178,
-      velocidadTransito: 0.18,
-      circuitoAlternativo: CircuitoAlternativo(
-        idCircuito: 'circuito_san_cristobal',
-        nombreCircuito: 'Circuito Tradicional San Cristóbal y Siete Borreguitos',
-        tiempoEstimadoMin: 18,
-        distanciaKm: 1.2,
-        porcentajeCongestion: 15,
-        descripcionCultural: 'Ruta patrimonial alterna que bordea Choquechaka y Saphy, reduciendo el desgaste lítico en Hatun Rumiyoc.',
-        garantiaSeguridad: 'Patrullaje permanente de la Policía de Turismo (POLTUR)',
-        perfilTopografico: PerfilTopografico(
-          desnivel: '+38 m (Pendiente 6.2%)',
-          calzada: 'Empedrado y gradas coloniales',
-          advertencia: 'Contiene escalinatas coloniales. Tránsito sugerido a ritmo moderado.',
-        ),
-        checkpoints: [
-          CheckpointPeatonal(numero: '1', nombre: 'Desvío inicial por Calle Choquechaka', detalle: 'Vía lateral ancha con calzada regular (0 - 300 m)'),
-          CheckpointPeatonal(numero: '2', nombre: 'Paso por Acueducto Sapantiana', detalle: 'Monumento colonial de desfogue cultural (300 - 750 m)'),
-          CheckpointPeatonal(numero: '3', nombre: 'Callejón Siete Borreguitos y Saphy', detalle: 'Corredor empinado hacia miradores (750 - 1050 m)'),
-          CheckpointPeatonal(numero: '4', nombre: 'Llegada: Plazoleta San Cristóbal', detalle: 'Zona de aforo libre y descanso panorámico (1.2 km)'),
-        ],
-      ),
-    ),
-    AtractivoTuristico(
-      idAtractivo: 'cuesta_san_blas',
-      nombre: 'Cuesta de San Blas',
-      tramo: 'Acceso Barrio Artesanal',
-      coordenadasGps: '-13.5151,-71.9763',
-      aforoMaximo: 160,
-      aforoActual: 140,
-      velocidadTransito: 0.25,
-      circuitoAlternativo: CircuitoAlternativo(
-        idCircuito: 'calle_choquechaka',
-        nombreCircuito: 'Desvío Choquechaka y Nazarenas',
-        tiempoEstimadoMin: 12,
-        distanciaKm: 0.8,
-        porcentajeCongestion: 20,
-        descripcionCultural: 'Vía alterna empedrada y tranquila paralela a la Cuesta de San Blas, con menor flujo peatonal.',
-        garantiaSeguridad: 'Zona monitoreada con cámaras y serenazgo municipal',
-        perfilTopografico: PerfilTopografico(
-          desnivel: '+22 m (Pendiente 4.1%)',
-          calzada: 'Adoquín colonial y veredas',
-          advertencia: 'Vía estrecha en tramos. Evitar en horas de alta concurrencia artesanal.',
-        ),
-        checkpoints: [
-          CheckpointPeatonal(numero: '1', nombre: 'Ingreso por Calle Choquechaka', detalle: 'Desvío desde la base de la Cuesta de San Blas (0 - 200 m)'),
-          CheckpointPeatonal(numero: '2', nombre: 'Cruce Plazoleta Succia', detalle: 'Espacio abierto con galerías artesanales (200 - 500 m)'),
-          CheckpointPeatonal(numero: '3', nombre: 'Llegada: Plazoleta de las Nazarenas', detalle: 'Zona de aforo reducido y acceso a museos (0.8 km)'),
-        ],
-      ),
-    ),
-    AtractivoTuristico(
-      idAtractivo: 'calle_triunfo',
-      nombre: 'Calle Triunfo',
-      tramo: 'Plaza de Armas - Hatun Rumiyoc',
-      coordenadasGps: '-13.5164,-71.9778',
-      aforoMaximo: 220,
-      aforoActual: 195,
-      velocidadTransito: 0.20,
-      circuitoAlternativo: CircuitoAlternativo(
-        idCircuito: 'plazoleta_nazarenas',
-        nombreCircuito: 'Corredor Cultural Palacio Inka Rocha - Nazarenas',
-        tiempoEstimadoMin: 10,
-        distanciaKm: 0.6,
-        porcentajeCongestion: 22,
-        descripcionCultural: 'Recorrido cultural por el Palacio Inka Rocha hasta la Plazoleta de las Nazarenas, con menor presión peatonal.',
-        garantiaSeguridad: 'Presencia constante de seguridad ciudadana y POLTUR',
-        perfilTopografico: PerfilTopografico(
-          desnivel: '+15 m (Pendiente 2.8%)',
-          calzada: 'Calzada empedrada ancha',
-          advertencia: 'Tramo con mayor amplitud. Apto para turistas con movilidad reducida.',
-        ),
-        checkpoints: [
-          CheckpointPeatonal(numero: '1', nombre: 'Desvío desde Calle Triunfo', detalle: 'Giro hacia Palacio Inka Rocha (0 - 150 m)'),
-          CheckpointPeatonal(numero: '2', nombre: 'Frente al Palacio Inka Rocha', detalle: 'Hito arquitectónico colonial (150 - 400 m)'),
-          CheckpointPeatonal(numero: '3', nombre: 'Llegada: Plazoleta de las Nazarenas', detalle: 'Acceso al Museo Precolombino (0.6 km)'),
-        ],
-      ),
-    ),
-    AtractivoTuristico(
-      idAtractivo: 'plaza_san_blas',
-      nombre: 'Plazoleta de San Blas',
-      tramo: 'Zona de Galerías y Templos',
-      coordenadasGps: '-13.5147,-71.9754',
-      aforoMaximo: 350,
-      aforoActual: 210,
-      velocidadTransito: 0.85,
-      circuitoAlternativo: null,
-    ),
-    AtractivoTuristico(
-      idAtractivo: 'calle_loreto',
-      nombre: 'Calle Loreto (Intikijllu)',
-      tramo: 'Acllahuasi - Compañía de Jesús',
-      coordenadasGps: '-13.5173,-71.9787',
-      aforoMaximo: 180,
-      aforoActual: 115,
-      velocidadTransito: 0.90,
-      circuitoAlternativo: CircuitoAlternativo(
-        idCircuito: 'calle_maruri',
-        nombreCircuito: 'Desfogue Peatonal Calle Maruri',
-        tiempoEstimadoMin: 8,
-        distanciaKm: 0.5,
-        porcentajeCongestion: 28,
-        descripcionCultural: 'Vía ancha de salida patrimonial desde Calle Loreto hacia la Avenida El Sol, con bajo nivel de congestión.',
-        garantiaSeguridad: 'Patrullaje integrado del centro histórico de Cusco',
-        perfilTopografico: PerfilTopografico(
-          desnivel: '-10 m (Descenso 2.0%)',
-          calzada: 'Calle ancha asfaltada y empedrada',
-          advertencia: 'Vía de bajada. Cruce con tráfico vehicular en intersección con Av. El Sol.',
-        ),
-        checkpoints: [
-          CheckpointPeatonal(numero: '1', nombre: 'Salida por Calle Loreto', detalle: 'Desvío hacia Calle Maruri (0 - 150 m)'),
-          CheckpointPeatonal(numero: '2', nombre: 'Tramo Maruri - Pampa del Castillo', detalle: 'Corredor amplio de descenso (150 - 400 m)'),
-          CheckpointPeatonal(numero: '3', nombre: 'Llegada: Avenida El Sol', detalle: 'Acceso a transporte y zona comercial (0.5 km)'),
-        ],
-      ),
-    ),
-    AtractivoTuristico(
-      idAtractivo: 'calle_maruri',
-      nombre: 'Calle Maruri - Cabildo',
-      tramo: 'Av. El Sol - Pampa del Castillo',
-      coordenadasGps: '-13.5178,-71.9775',
-      aforoMaximo: 450,
-      aforoActual: 130,
-      velocidadTransito: 1.40,
-      circuitoAlternativo: null,
-    ),
-    AtractivoTuristico(
-      idAtractivo: 'calle_choquechaka',
-      nombre: 'Calle Choquechaka',
-      tramo: 'San Blas - Saphy',
-      coordenadasGps: '-13.5142,-71.9760',
-      aforoMaximo: 320,
-      aforoActual: 75,
-      velocidadTransito: 1.30,
-      circuitoAlternativo: null,
-    ),
-    AtractivoTuristico(
-      idAtractivo: 'siete_borreguitos',
-      nombre: 'Callejón Siete Borreguitos y Sapantiana',
-      tramo: 'Pumacurco - Acueducto',
-      coordenadasGps: '-13.5135,-71.9780',
-      aforoMaximo: 250,
-      aforoActual: 50,
-      velocidadTransito: 1.25,
-      circuitoAlternativo: null,
-    ),
-    AtractivoTuristico(
-      idAtractivo: 'plazoleta_nazarenas',
-      nombre: 'Plazoleta de las Nazarenas',
-      tramo: 'Museo Precolombino - Palacio Nazarenas',
-      coordenadasGps: '-13.5148,-71.9786',
-      aforoMaximo: 380,
-      aforoActual: 85,
-      velocidadTransito: 1.35,
-      circuitoAlternativo: null,
-    ),
-    AtractivoTuristico(
-      idAtractivo: 'circuito_san_cristobal',
-      nombre: 'Mirador San Cristóbal y Saphy',
-      tramo: 'Mirador Panorámico',
-      coordenadasGps: '-13.5132,-71.9804',
-      aforoMaximo: 500,
-      aforoActual: 60,
-      velocidadTransito: 1.50,
-      circuitoAlternativo: null,
-    ),
-  ];
-
-  final Map<String, List<Map<String, dynamic>>> _opcionesDesvio = {
-    'hatun_rumiyoc': [
-      {
-        'id': 'desvio_san_cristobal',
-        'nombre': 'Vía Choquechaka y San Cristóbal',
-        'tiempo': '15 min',
-        'distancia': '0.9 km',
-        'destino': const LatLng(-13.5132, -71.9804),
-        'puntosDirectos': const [
-          LatLng(-13.5159, -71.9772),
-          LatLng(-13.5154, -71.9765),
-          LatLng(-13.5147, -71.9761),
-          LatLng(-13.5138, -71.9770),
-          LatLng(-13.5134, -71.9782),
-          LatLng(-13.5131, -71.9796),
-          LatLng(-13.5132, -71.9804),
-        ],
-      },
-      {
-        'id': 'desvio_nazarenas',
-        'nombre': 'Vía Cuesta Palacio y Nazarenas',
-        'tiempo': '7 min',
-        'distancia': '0.5 km',
-        'destino': const LatLng(-13.5148, -71.9786),
-        'puntosDirectos': const [
-          LatLng(-13.5159, -71.9772),
-          LatLng(-13.5157, -71.9776),
-          LatLng(-13.5150, -71.9783),
-          LatLng(-13.5148, -71.9786),
-        ],
-      },
-    ],
-    'cuesta_san_blas': [
-      {
-        'id': 'desvio_choquechaka',
-        'nombre': 'Desvío Choquechaka - Nazarenas',
-        'tiempo': '9 min',
-        'distancia': '0.6 km',
-        'destino': const LatLng(-13.5148, -71.9786),
-        'puntosDirectos': const [
-          LatLng(-13.5151, -71.9763),
-          LatLng(-13.5146, -71.9762),
-          LatLng(-13.5148, -71.9786),
-        ],
-      },
-    ],
-    'calle_triunfo': [
-      {
-        'id': 'desvio_palacio_nazarenas',
-        'nombre': 'Desvío Palacio Inka Rocha - Nazarenas',
-        'tiempo': '8 min',
-        'distancia': '0.5 km',
-        'destino': const LatLng(-13.5148, -71.9786),
-        'puntosDirectos': const [
-          LatLng(-13.5164, -71.9778),
-          LatLng(-13.5155, -71.9790),
-          LatLng(-13.5148, -71.9786),
-        ],
-      },
-    ],
-    'calle_loreto': [
-      {
-        'id': 'desvio_maruri',
-        'nombre': 'Desfogue Calle Maruri hacia Av. El Sol',
-        'tiempo': '6 min',
-        'distancia': '0.4 km',
-        'destino': const LatLng(-13.5178, -71.9775),
-        'puntosDirectos': const [
-          LatLng(-13.5173, -71.9787),
-          LatLng(-13.5178, -71.9775),
-        ],
-      },
-    ],
-  };
+  late List<AtractivoTuristico> _atractivos =
+      AtractivosLocalesDatasource.obtenerAtractivosBase();
+  final AforoSinteticoService _aforoService = AforoSinteticoService();
+  StreamSubscription<List<AtractivoTuristico>>? _flujoSub;
+  bool _modoOffline = false;
+  final Set<String> _alertadosProximidad = {};
 
   @override
   void initState() {
     super.initState();
     _obtenerUbicacionActual();
+    if (widget.habilitarFlujoEnVivo) {
+      _flujoSub = _aforoService
+          .emitirFlujoSensores(
+            _atractivos,
+            intervalo: const Duration(seconds: 12),
+          )
+          .listen((actualizados) {
+        if (!mounted) return;
+        setState(() {
+          _atractivos = actualizados;
+          if (_atractivoSeleccionado != null) {
+            final match = actualizados.where(
+              (a) => a.idAtractivo == _atractivoSeleccionado!.idAtractivo,
+            );
+            if (match.isNotEmpty) {
+              _atractivoSeleccionado = match.first;
+            }
+          }
+        });
+      });
+    }
   }
 
-  Future<void> _obtenerUbicacionActual() async {
-    LocationPermission permission = await Geolocator.checkPermission();
-    if (permission == LocationPermission.denied) {
-      permission = await Geolocator.requestPermission();
+  @override
+  void dispose() {
+    _flujoSub?.cancel();
+    super.dispose();
+  }
+
+  /// Solicita permiso y obtiene la posición GPS actual.
+  /// Devuelve true si se obtuvo una ubicación real del dispositivo.
+  Future<bool> _obtenerUbicacionActual() async {
+    try {
+      LocationPermission permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission != LocationPermission.whileInUse && permission != LocationPermission.always) {
+        return false;
+      }
+      final pos = await Geolocator.getCurrentPosition(
+        desiredAccuracy: LocationAccuracy.high,
+      );
+      if (mounted) {
+        setState(() {
+          _ubicacionUsuario = LatLng(pos.latitude, pos.longitude);
+          _ubicacionObtenida = true;
+        });
+        _verificarProximidadZonasCriticas();
+      }
+      return true;
+    } catch (_) {
+      return false;
     }
-    if (permission == LocationPermission.whileInUse || permission == LocationPermission.always) {
-      try {
-        final pos = await Geolocator.getCurrentPosition(
-          desiredAccuracy: LocationAccuracy.high,
+  }
+
+  /// Alerta al turista si se encuentra cerca de una zona en estado saturado.
+  void _verificarProximidadZonasCriticas() {
+    if (!mounted) return;
+    final l10n = AppLocalizations.of(context);
+    const distanciaCalc = Distance();
+
+    for (final atractivo in _atractivos) {
+      if (atractivo.obtenerEstadoAforo() != NivelAforo.saturado) continue;
+      if (_alertadosProximidad.contains(atractivo.idAtractivo)) continue;
+
+      final pos = _coordenadaDe(atractivo);
+      final metros = distanciaCalc.as(LengthUnit.Meter, _ubicacionUsuario, pos);
+      if (metros <= _radioAlertaProximidadM) {
+        _alertadosProximidad.add(atractivo.idAtractivo);
+        final pct = atractivo.calcularPorcentajeOcupacion().round();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: Colors.red.shade800,
+            duration: const Duration(seconds: 5),
+            content: Text(l10n.alertaProximidad(atractivo.nombre, pct)),
+            action: SnackBarAction(
+              label: l10n.verDesvio,
+              textColor: Colors.white,
+              onPressed: () => _seleccionarAtractivo(atractivo),
+            ),
+          ),
         );
-        if (mounted) {
-          setState(() {
-            _ubicacionUsuario = LatLng(pos.latitude, pos.longitude);
-            _ubicacionObtenida = true;
-          });
-        }
-      } catch (_) {}
+        break;
+      }
     }
+  }
+
+  static LatLng _coordenadaDe(AtractivoTuristico atractivo) {
+    final partes = atractivo.coordenadasGps.split(',');
+    return LatLng(double.parse(partes[0]), double.parse(partes[1]));
+  }
+
+  /// Traza la ruta a pie desde la ubicación actual del usuario hasta [destino].
+  /// Si ya hay una ruta trazada, la quita.
+  Future<void> _trazarRutaDesdeMiUbicacion(LatLng destino) async {
+    if (_rutaDesdeUbicacion != null) {
+      _quitarRutaDesdeUbicacion();
+      return;
+    }
+
+    setState(() => _calculandoRutaDesdeUbicacion = true);
+    try {
+      final hayUbicacion = await _obtenerUbicacionActual();
+      if (!hayUbicacion) {
+        _mostrarAviso(
+          'No pudimos obtener tu ubicación. Activa el GPS y permite el acceso a la ubicación.',
+        );
+        return;
+      }
+
+      final origen = _ubicacionUsuario;
+      final distanciaKm = const Distance().as(LengthUnit.Kilometer, origen, destino);
+      if (distanciaKm > _distanciaMaximaKm) {
+        _mostrarAviso(
+          'Estás a ${distanciaKm.round()} km de este lugar. Las rutas a pie solo están disponibles dentro de Cusco.',
+        );
+        return;
+      }
+
+      final ruta = await OsrmRoutingService.obtenerRutaDetallada(
+        origen,
+        destino,
+        client: widget.clienteRutas,
+        tiempoLimite: const Duration(seconds: 8),
+      );
+      if (!mounted) return;
+      if (ruta == null || ruta.puntos.isEmpty) {
+        setState(() => _modoOffline = true);
+        _mostrarAviso('No se pudo calcular la ruta. Revisa tu conexión a internet.');
+        return;
+      }
+
+      setState(() {
+        _modoOffline = false;
+        _rutaDesdeUbicacion = ruta;
+        _circuitoSeleccionadoId = null; // reemplaza a un desvío trazado
+        _puntosRutaActiva = ruta.puntos;
+      });
+      _mapController.fitCamera(
+        CameraFit.bounds(
+          bounds: LatLngBounds.fromPoints([origen, destino, ...ruta.puntos]),
+          padding: const EdgeInsets.only(top: 140, bottom: 300, left: 45, right: 45),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _calculandoRutaDesdeUbicacion = false);
+    }
+  }
+
+  void _quitarRutaDesdeUbicacion() {
+    setState(() {
+      _rutaDesdeUbicacion = null;
+      _puntosRutaActiva = [];
+    });
+  }
+
+  void _mostrarAviso(String mensaje) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(content: Text(mensaje), backgroundColor: Colors.orange.shade800),
+      );
+  }
+
+  /// Botón "Cómo llegar desde mi ubicación" o, si ya hay ruta, su resumen.
+  Widget _buildComoLlegar(LatLng destino, {bool destinoSaturado = false}) {
+    final ruta = _rutaDesdeUbicacion;
+
+    if (ruta == null) {
+      return SizedBox(
+        width: double.infinity,
+        height: 40,
+        child: OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(
+            foregroundColor: Colors.indigo,
+            side: const BorderSide(color: Colors.indigo),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          ),
+          onPressed: _calculandoRutaDesdeUbicacion ? null : () => _trazarRutaDesdeMiUbicacion(destino),
+          icon: _calculandoRutaDesdeUbicacion
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.indigo),
+                )
+              : const Icon(Icons.directions_walk, size: 18),
+          label: Text(
+            _calculandoRutaDesdeUbicacion ? 'Calculando ruta...' : 'Cómo llegar desde mi ubicación',
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFFE3F2FD),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFF90CAF9)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.directions_walk, color: Color(0xFF1565C0), size: 20),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '${ruta.textoDuracion} · ${ruta.textoDistancia} desde tu ubicación',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF0D47A1),
+                  ),
+                ),
+              ),
+              TextButton(
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  minimumSize: const Size(0, 30),
+                ),
+                onPressed: _quitarRutaDesdeUbicacion,
+                child: const Text('Quitar ruta', style: TextStyle(fontSize: 12)),
+              ),
+            ],
+          ),
+          if (destinoSaturado)
+            const Padding(
+              padding: EdgeInsets.only(top: 4),
+              child: Text(
+                'Este lugar está saturado ahora. Considera las rutas alternas de arriba.',
+                style: TextStyle(fontSize: 11.5, color: Color(0xFFC62828), fontWeight: FontWeight.w500),
+              ),
+            ),
+        ],
+      ),
+    );
   }
 
   List<AtractivoTuristico> get _atractivosFiltrados {
@@ -365,37 +367,19 @@ class _AforoScreenState extends State<AforoScreen> {
 
     // 2. Si el texto tiene al menos 3 caracteres, consulta OpenStreetMap acotado a Cusco
     if (q.length >= 3) {
-      try {
-        final url = Uri.parse(
-          'https://nominatim.openstreetmap.org/search?'
-              'q=${Uri.encodeComponent("$query, Cusco")}&format=json&addressdetails=1&limit=4'
-              '&viewbox=-72.01,-13.48,-71.93,-13.56&bounded=1',
+      final externos = await NominatimService.buscarEnCusco(
+        query,
+        client: widget.clienteRutas,
+      );
+      for (final item in externos) {
+        resultados.add(
+          ResultadoBusqueda(
+            titulo: item.titulo,
+            subtitulo: item.subtitulo,
+            coordenada: item.coordenada,
+            esExterno: true,
+          ),
         );
-
-        final res = await http.get(url, headers: {
-          'User-Agent': 'TurismoSeguroCusco/1.0 (contacto@unsaac.edu.pe)',
-        }).timeout(const Duration(seconds: 2));
-
-        if (res.statusCode == 200) {
-          final List data = json.decode(res.body);
-          for (var item in data) {
-            final lat = double.tryParse(item['lat'] ?? '');
-            final lon = double.tryParse(item['lon'] ?? '');
-            if (lat != null && lon != null) {
-              final nombre = item['name'] ?? item['display_name'].toString().split(',').first;
-              resultados.add(
-                ResultadoBusqueda(
-                  titulo: nombre,
-                  subtitulo: item['display_name'] ?? 'Cusco, Perú',
-                  coordenada: LatLng(lat, lon),
-                  esExterno: true,
-                ),
-              );
-            }
-          }
-        }
-      } catch (_) {
-        // En caso de corte de red, se preservan los resultados locales
       }
     }
 
@@ -409,6 +393,7 @@ class _AforoScreenState extends State<AforoScreen> {
       _circuitoSeleccionadoId = null;
       _puntosRutaActiva = [];
       _cargandoRuta = false;
+      _rutaDesdeUbicacion = null;
     });
     final partes = atractivo.coordenadasGps.split(',');
     final pos = LatLng(double.parse(partes[0]), double.parse(partes[1]));
@@ -422,8 +407,36 @@ class _AforoScreenState extends State<AforoScreen> {
       _circuitoSeleccionadoId = null;
       _puntosRutaActiva = [];
       _cargandoRuta = false;
+      _rutaDesdeUbicacion = null;
     });
     _mapController.move(lugar.coordenada, 17.0);
+  }
+
+  /// true si hay un usuario autenticado (no invitado). Si Firebase no está
+  /// disponible se trata como modo invitado.
+  bool get _haySesionIniciada {
+    try {
+      return AuthService.instancia.usuarioFirebaseActual != null;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Cierra la sesión en Firebase y Google (para que la próxima vez se pueda
+  /// elegir otra cuenta) y vuelve al login destruyendo la pila de navegación.
+  Future<void> _cerrarSesion() async {
+    try {
+      await AuthService.instancia.cerrarSesion();
+    } catch (e) {
+      // Sin sesión activa (p. ej. modo invitado) igualmente se vuelve al login.
+      debugPrint('Cierre de sesión sin sesión activa: $e');
+    }
+    if (!mounted) return;
+    Navigator.pushAndRemoveUntil(
+      context,
+      MaterialPageRoute(builder: (context) => const LoginScreen()),
+      (route) => false,
+    );
   }
 
   void _cerrarDetalle() {
@@ -433,6 +446,7 @@ class _AforoScreenState extends State<AforoScreen> {
       _circuitoSeleccionadoId = null;
       _puntosRutaActiva = [];
       _cargandoRuta = false;
+      _rutaDesdeUbicacion = null;
     });
   }
 
@@ -450,13 +464,15 @@ class _AforoScreenState extends State<AforoScreen> {
     setState(() {
       _circuitoSeleccionadoId = id;
       _cargandoRuta = true;
+      _rutaDesdeUbicacion = null; // el desvío reemplaza a la ruta desde la ubicación
     });
 
     final partes = _atractivoSeleccionado!.coordenadasGps.split(',');
     final origen = LatLng(double.parse(partes[0]), double.parse(partes[1]));
     final destino = opcion['destino'] as LatLng;
 
-    List<LatLng> rutaCalculada = await OsrmRoutingService.obtenerRutaPeatonal(origen, destino);
+    List<LatLng> rutaCalculada =
+        await OsrmRoutingService.obtenerRutaPeatonal(origen, destino, client: widget.clienteRutas);
 
     if (rutaCalculada.isEmpty || rutaCalculada.length > 80) {
       rutaCalculada = List<LatLng>.from(opcion['puntosDirectos'] as List);
@@ -485,7 +501,8 @@ class _AforoScreenState extends State<AforoScreen> {
     final double ocupacion = atractivo.calcularPorcentajeOcupacion();
     final bool tieneAforoValido = atractivo.aforoMaximo > 0;
     final bool esSaturado = nivel == NivelAforo.saturado;
-    final bool tieneOpcionesDesvio = _opcionesDesvio.containsKey(atractivo.idAtractivo);
+    final bool tieneOpcionesDesvio =
+        AtractivosLocalesDatasource.opcionesDesvio.containsKey(atractivo.idAtractivo);
 
     String etiquetaNivel;
     Color colorNivel;
@@ -672,7 +689,7 @@ class _AforoScreenState extends State<AforoScreen> {
                 ],
               ),
               const SizedBox(height: 6),
-              ..._opcionesDesvio[atractivo.idAtractivo]!.map((opcion) {
+              ...AtractivosLocalesDatasource.opcionesDesvio[atractivo.idAtractivo]!.map((opcion) {
                 final bool esSeleccionado = _circuitoSeleccionadoId == opcion['id'];
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 5.0),
@@ -747,6 +764,11 @@ class _AforoScreenState extends State<AforoScreen> {
               ),
             ],
             const SizedBox(height: 10),
+            _buildComoLlegar(
+              _coordenadaDe(atractivo),
+              destinoSaturado: esSaturado && tieneOpcionesDesvio,
+            ),
+            const SizedBox(height: 8),
             if (atractivo.circuitoAlternativo != null)
               SizedBox(
                 width: double.infinity,
@@ -850,6 +872,8 @@ class _AforoScreenState extends State<AforoScreen> {
               ],
             ),
           ),
+          const SizedBox(height: 10),
+          _buildComoLlegar(lugar.coordenada),
         ],
       ),
     );
@@ -857,21 +881,46 @@ class _AforoScreenState extends State<AforoScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return ValueListenableBuilder<Locale>(
+      valueListenable: IdiomaController.localeActual,
+      builder: (context, _, _) {
+        final l10n = AppLocalizations.of(context);
+        return Scaffold(
       appBar: AppBar(
-        title: const Text('Mapa Peatonal en Vivo - Cusco'),
-        backgroundColor: Colors.indigo,
+        title: Text(l10n.mapaEnVivoTitulo),
+        backgroundColor: AppTheme.colorPrimario,
         foregroundColor: Colors.white,
         actions: [
           IconButton(
+            icon: const Icon(Icons.health_and_safety_outlined),
+            tooltip: l10n.emergenciasTooltip,
+            onPressed: () => EmergenciasSheet.mostrar(context),
+          ),
+          TextButton(
+            onPressed: IdiomaController.alternarIdioma,
+            style: TextButton.styleFrom(
+              foregroundColor: Colors.white,
+              minimumSize: const Size(40, 36),
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+            ),
+            child: Text(
+              l10n.codigoIdiomaCorto,
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+          ),
+          if (_haySesionIniciada)
+            IconButton(
+              icon: const Icon(Icons.account_circle_outlined),
+              tooltip: l10n.miPerfil,
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (context) => const PerfilScreen()),
+              ),
+            ),
+          IconButton(
             icon: const Icon(Icons.logout),
-            tooltip: 'Cerrar sesión',
-            onPressed: () {
-              Navigator.pushAndRemoveUntil(
-                  context,
-                  MaterialPageRoute(builder: (context) => const LoginScreen()),
-                      (route) => false);
-            },
+            tooltip: l10n.cerrarSesion,
+            onPressed: _cerrarSesion,
           ),
         ],
       ),
@@ -1089,20 +1138,20 @@ class _AforoScreenState extends State<AforoScreen> {
                   child: Row(
                     children: [
                       ChoiceChip(
-                        label: const Text('Todos (10)', style: TextStyle(fontSize: 11.5)),
+                        label: Text('${l10n.filtroTodos} (${_atractivos.length})', style: const TextStyle(fontSize: 11.5)),
                         selected: _filtroActual == FiltroAforo.todos,
                         onSelected: (val) => setState(() => _filtroActual = FiltroAforo.todos),
                       ),
                       const SizedBox(width: 6),
                       ChoiceChip(
-                        label: const Text('Solo Críticos', style: TextStyle(fontSize: 11.5)),
+                        label: Text(l10n.filtroCriticos, style: const TextStyle(fontSize: 11.5)),
                         selected: _filtroActual == FiltroAforo.soloCriticos,
                         selectedColor: const Color(0xFFFFCDD2),
                         onSelected: (val) => setState(() => _filtroActual = FiltroAforo.soloCriticos),
                       ),
                       const SizedBox(width: 6),
                       ChoiceChip(
-                        label: const Text('Zonas Libres', style: TextStyle(fontSize: 11.5)),
+                        label: Text(l10n.filtroLibres, style: const TextStyle(fontSize: 11.5)),
                         selected: _filtroActual == FiltroAforo.zonasLibres,
                         selectedColor: const Color(0xFFC8E6C9),
                         onSelected: (val) => setState(() => _filtroActual = FiltroAforo.zonasLibres),
@@ -1110,6 +1159,30 @@ class _AforoScreenState extends State<AforoScreen> {
                     ],
                   ),
                 ),
+                if (_modoOffline) ...[
+                  const SizedBox(height: 6),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: Colors.amber.shade100,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: Colors.amber.shade700),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.wifi_off, size: 15, color: Colors.amber.shade900),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            l10n.modoOfflineBanner,
+                            style: TextStyle(fontSize: 11, color: Colors.amber.shade900),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -1141,11 +1214,13 @@ class _AforoScreenState extends State<AforoScreen> {
       floatingActionButton: (_atractivoSeleccionado != null || _lugarExternoSeleccionado != null)
           ? null
           : FloatingActionButton.small(
-              backgroundColor: Colors.white,
-              foregroundColor: Colors.indigo,
+              backgroundColor: AppTheme.superficieBlanca,
+              foregroundColor: AppTheme.colorPrimario,
               onPressed: () => _mapController.move(_ubicacionUsuario, 16.5),
               child: const Icon(Icons.gps_fixed),
             ),
+    );
+      },
     );
   }
 }

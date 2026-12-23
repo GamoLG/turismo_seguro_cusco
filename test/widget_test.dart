@@ -1,6 +1,14 @@
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'helpers/dobles_auth.dart';
+import 'package:mock_exceptions/mock_exceptions.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:turismo_inteligente_cusco_app/data/services/auth_service.dart';
+import 'package:turismo_inteligente_cusco_app/data/services/perfil_service.dart';
 import 'package:turismo_inteligente_cusco_app/domain/models/circuito_alternativo.dart';
 import 'package:turismo_inteligente_cusco_app/main.dart';
 import 'package:turismo_inteligente_cusco_app/presentation/screens/aforo_screen.dart';
@@ -9,6 +17,11 @@ import 'package:turismo_inteligente_cusco_app/presentation/screens/registro_scre
 import 'package:turismo_inteligente_cusco_app/presentation/screens/ruta_alterna_screen.dart';
 
 void main() {
+  // Cada prueba usa dobles de Firebase/Google en lugar de los servicios reales.
+  setUp(() {
+    AuthService.instancia = AuthService(auth: MockFirebaseAuth(), googleSignIn: GoogleSignInDePrueba());
+  });
+
   setUpAll(() {
     TestWidgetsFlutterBinding.ensureInitialized();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -41,6 +54,13 @@ void main() {
       expect(find.text('Continuar como Turista Invitado'), findsOneWidget);
       expect(find.text('¿No tienes cuenta?'), findsOneWidget);
       expect(find.text('Regístrate'), findsOneWidget);
+    });
+
+    testWidgets('Con sesión guardada abre directamente el mapa', (WidgetTester tester) async {
+      await tester.pumpWidget(const TurismoSeguroApp(sesionIniciada: true));
+
+      expect(find.byType(AforoScreen), findsOneWidget);
+      expect(find.byType(LoginScreen), findsNothing);
     });
 
     testWidgets('Navegación como Turista Invitado hacia AforoScreen', (WidgetTester tester) async {
@@ -151,8 +171,23 @@ void main() {
       expect(find.text('Ingrese una contraseña'), findsOneWidget);
     });
 
-    testWidgets('Envío con formulario válido muestra diálogo explicativo de backend desconectado', (WidgetTester tester) async {
-      await tester.pumpWidget(const MaterialApp(home: RegistroScreen()));
+    /// Abre RegistroScreen sobre una pantalla base y envía un formulario válido.
+    Future<void> enviarRegistroValido(WidgetTester tester, {PerfilService? perfilService}) async {
+      await tester.pumpWidget(MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => RegistroScreen(perfilService: perfilService)),
+              ),
+              child: const Text('Ir a registro'),
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('Ir a registro'));
+      await tester.pumpAndSettle();
 
       final campos = find.byType(TextFormField);
       await tester.enterText(campos.at(0), 'Diego Shaid');
@@ -163,18 +198,56 @@ void main() {
       final botonCrear = find.text('Crear cuenta');
       await tester.ensureVisible(botonCrear);
       await tester.tap(botonCrear);
-      await tester.pump(); // Inicia estado de carga
-
-      // Avanzar temporizador simulado de latencia (800ms)
-      await tester.pump(const Duration(milliseconds: 900));
       await tester.pumpAndSettle();
+    }
+
+    testWidgets('Envío válido crea la cuenta, crea el perfil (POST) y entra al mapa', (WidgetTester tester) async {
+      final auth = MockFirebaseAuth();
+      AuthService.instancia = AuthService(auth: auth, googleSignIn: GoogleSignInDePrueba());
+      final metodos = <String>[];
+      final perfilService = PerfilService(
+        cliente: MockClient((req) async {
+          metodos.add(req.method);
+          // GET: el perfil aún no existe. POST: Supabase devuelve la fila creada.
+          return req.method == 'GET' ? http.Response('[]', 200) : http.Response('[${req.body}]', 201);
+        }),
+      );
+
+      await enviarRegistroValido(tester, perfilService: perfilService);
+
+      expect(metodos, ['GET', 'POST']);
+      expect(find.text('Cuenta creada exitosamente. ¡Bienvenido, Diego Shaid!'), findsOneWidget);
+      expect(find.byType(RegistroScreen), findsNothing);
+      expect(find.byType(AforoScreen), findsOneWidget);
+      expect(auth.currentUser?.displayName, 'Diego Shaid');
+    });
+
+    testWidgets('Si Supabase falla tras el registro igualmente entra y avisa', (WidgetTester tester) async {
+      AuthService.instancia = AuthService(auth: MockFirebaseAuth(), googleSignIn: GoogleSignInDePrueba());
+      final perfilService = PerfilService(cliente: MockClient((_) async => http.Response('{}', 500)));
+
+      await enviarRegistroValido(tester, perfilService: perfilService);
+
+      expect(find.text('Cuenta creada exitosamente. No se pudo sincronizar tu perfil.'), findsOneWidget);
+      expect(find.byType(AforoScreen), findsOneWidget);
+    });
+
+    testWidgets('Si Firebase rechaza el registro muestra diálogo explicativo', (WidgetTester tester) async {
+      final auth = MockFirebaseAuth();
+      whenCalling(Invocation.method(#createUserWithEmailAndPassword, null)).on(auth).thenThrow(
+            FirebaseAuthException(code: 'email-already-in-use', message: 'El correo ya está registrado.'),
+          );
+      AuthService.instancia = AuthService(auth: auth, googleSignIn: GoogleSignInDePrueba());
+
+      await enviarRegistroValido(tester);
 
       expect(find.text('Autenticación'), findsOneWidget);
-      expect(find.text('Entendido'), findsOneWidget);
+      expect(find.text('Ya existe una cuenta con este correo.'), findsOneWidget);
 
       await tester.tap(find.text('Entendido'));
       await tester.pumpAndSettle();
       expect(find.text('Autenticación'), findsNothing);
+      expect(find.byType(RegistroScreen), findsOneWidget);
     });
   });
 
